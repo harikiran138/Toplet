@@ -197,6 +197,10 @@ struct ContentView: View {
             return CGSize(width: baseSize.width, height: max(baseSize.height, 240))
         }
 
+        if coordinator.currentView == .video {
+            return CGSize(width: baseSize.width, height: max(baseSize.height, NotchVideoSizing.height))
+        }
+
         if coordinator.currentView == .agents {
             return CGSize(width: baseSize.width, height: max(baseSize.height, AgentsNotchSizing.height(screenName: vm.screen)))
         }
@@ -1308,6 +1312,8 @@ struct ContentView: View {
                                   NotchAgentsHostView(isActive: vm.notchState == .open && coordinator.currentView == .agents)
                               case .nova:
                                   NotchNovaView()
+                              case .video:
+                                  NotchVideoView()
                               case .colorPicker:
                                   NotchColorPickerView()
                             case .notes:
@@ -2504,6 +2510,7 @@ struct ContentView: View {
     private var isStickyView: Bool {
         (Defaults[.terminalStickyMode] && coordinator.currentView == .terminal) || coordinator.currentView == .games
             || (coordinator.currentView == .clock && (ClockUIState.shared.isEditing || AlarmManager.shared.ringing != nil))
+            || (coordinator.currentView == .video && NotchVideoPlayer.shared.isEditingLink)
     }
     
     // Helper to prevent rapid haptic feedback

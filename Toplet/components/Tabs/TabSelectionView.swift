@@ -205,6 +205,10 @@ struct TabSelectionView: View {
             tabsArray.append(TabModel(label: "Nova", icon: "waveform.circle.fill", view: .nova))
         }
 
+        if Defaults[.enableVideoTab] {
+            tabsArray.append(TabModel(label: "Video", icon: "play.rectangle.fill", view: .video))
+        }
+
         if Defaults[.enableNotes] || (Defaults[.enableClipboardManager] && Defaults[.clipboardDisplayMode] == .separateTab) {
             let label = Defaults[.enableNotes] ? "Notes" : "Clipboard"
             let icon = Defaults[.enableNotes] ? "note.text" : "doc.on.clipboard"

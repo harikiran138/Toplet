@@ -78,6 +78,7 @@ public enum NotchViews {
     case llmUsage
     case agents
     case nova
+    case video
     case colorPicker
     case notes
     case clipboard

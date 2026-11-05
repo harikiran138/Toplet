@@ -600,6 +600,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             baseSize.height = 250 // Extra space for timer presets
         } else if coordinator.currentView == .games || coordinator.currentView == .clock {
             baseSize.height = max(baseSize.height, 240)
+        } else if coordinator.currentView == .video {
+            baseSize.height = max(baseSize.height, NotchVideoSizing.height)
         } else if coordinator.currentView == .agents {
             baseSize.height = max(baseSize.height, AgentsNotchSizing.height(screenName: vm.screen))
         } else if coordinator.currentView == .notes {

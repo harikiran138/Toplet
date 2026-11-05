@@ -28,3 +28,7 @@ echo "== repo standalone swift test (cursor quota payload)"
 swiftc -swift-version 5 "$REPO/Toplet/managers/LLMUsage/Quota/CursorQuotaPayload.swift" \
   "$REPO/tests/test_cursor_quota_payload.swift" -o "$T/cursor"
 "$T/cursor"
+echo "== repo standalone swift test (YouTube links)"
+mkdir -p "$T/yt"; cp "$REPO/Toplet/models/YouTubeVideo.swift" "$T/yt/"; cp "$REPO/tests/test_youtube_video.swift" "$T/yt/main.swift"
+swiftc -swift-version 5 "$T/yt/YouTubeVideo.swift" "$T/yt/main.swift" -o "$T/ytlinks"
+"$T/ytlinks"

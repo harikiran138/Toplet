@@ -8031,6 +8031,11 @@ struct StatsSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Show Nova tab"))
 
+                Defaults.Toggle(key: .enableVideoTab) {
+                    Text("Show Video tab")
+                }
+                .settingsHighlight(id: highlightID("Show Video tab"))
+
                 Picker("Clock format", selection: $clockHourFormat) {
                     ForEach(ClockHourFormat.allCases) { Text($0.title).tag($0) }
                 }
