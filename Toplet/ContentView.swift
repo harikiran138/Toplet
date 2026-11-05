@@ -1306,6 +1306,8 @@ struct ContentView: View {
                                   NotchLLMUsageView()
                               case .agents:
                                   NotchAgentsHostView(isActive: vm.notchState == .open && coordinator.currentView == .agents)
+                              case .nova:
+                                  NotchNovaView()
                               case .colorPicker:
                                   NotchColorPickerView()
                             case .notes:

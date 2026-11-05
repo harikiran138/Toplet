@@ -1,0 +1,192 @@
+import AppKit
+import SwiftUI
+
+/// The Nova tab, which is where Nova is shown: its caption, Claude's reply or what Claude is doing, its face, voice meter
+/// and controls, in Nova's teal glass look. The frames come from the Nova app (see `NovaLiveClient`); when Nova is not
+/// running the tab says so instead of showing stale words.
+struct NotchNovaView: View {
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @ObservedObject private var nova = NovaLiveClient.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var scrollGestureToken = UUID()
+
+    private static let glassTop = Color(red: 0.09, green: 0.42, blue: 0.45)
+    private static let glassBottom = Color(red: 0.06, green: 0.31, blue: 0.35)
+
+    var body: some View {
+        Group {
+            if let frame = nova.frame {
+                content(frame)
+            } else {
+                offline
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { nova.start() }
+        .onDisappear { vm.setScrollGestureSuppression(false, token: scrollGestureToken) }
+    }
+
+    private func content(_ frame: NovaFrame) -> some View {
+        let accent = frame.accentColor
+        return HStack(spacing: 14) {
+            NovaFaceView(frame: frame, accent: accent, reduceMotion: reduceMotion)
+                .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(frame.label.isEmpty ? frame.phase.capitalized : frame.label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                caption(frame)
+                if let status = frame.status, !status.isEmpty {
+                    Text(status).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                }
+                NovaMeterView(levels: frame.levels, accent: accent)
+                    .frame(height: 16)
+            }
+            controls(frame, accent: accent)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(LinearGradient(colors: [Self.glassTop, Self.glassBottom], startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1))
+        )
+        .padding(.horizontal, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Nova, \(frame.label)")
+    }
+
+    /// Short lines sit still; a long reply scrolls up and down, and that scroll must not close the notch.
+    private func caption(_ frame: NovaFrame) -> some View {
+        let text = Text(frame.headline)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.white.opacity(0.88))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        return ViewThatFits(in: .vertical) {
+            text
+            ScrollView(.vertical, showsIndicators: false) { text }
+                .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
+        }
+    }
+
+    private func controls(_ frame: NovaFrame, accent: Color) -> some View {
+        let isTalking = frame.voiceActive ?? frame.isLive
+        return VStack(spacing: 6) {
+            NovaControlButton(label: isTalking ? "Stop talking" : "Start talking", icon: isTalking ? "stop.fill" : "play.fill", accent: accent) {
+                nova.send(.voice)
+            }
+            NovaControlButton(label: frame.micMuted ? "Unmute" : "Mute", icon: frame.micMuted ? "mic.slash.fill" : "mic.fill", accent: accent) {
+                nova.send(.mute)
+            }
+            .disabled(!isTalking)
+            .opacity(isTalking ? 1 : 0.4)
+            NovaControlButton(label: "Show details", icon: "arrow.up.right.square", accent: accent) {
+                nova.send(.details)
+            }
+        }
+    }
+
+    private var offline: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "waveform.circle").font(.system(size: 26)).foregroundStyle(.secondary)
+            Text(nova.isConnected ? "Waiting for Nova" : "Nova is not running")
+                .font(.system(size: 13, weight: .medium))
+            if !nova.isConnected {
+                Button("Open Nova", action: openNova)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.25, green: 0.90, blue: 0.90))
+            }
+        }
+    }
+
+    private func openNova() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "dev.nova.app") else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+private struct NovaControlButton: View {
+    let label: String
+    let icon: String
+    let accent: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(accent.opacity(0.14)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Nova's face, simplified: eyes that open wider while listening, a mouth that follows the mood, a thinking spark.
+private struct NovaFaceView: View {
+    let frame: NovaFrame
+    let accent: Color
+    let reduceMotion: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !frame.isLive)) { context in
+            Canvas { gc, size in
+                let t = context.date.timeIntervalSinceReferenceDate
+                let s = min(size.width, size.height)
+                let breathe = reduceMotion ? 1 : 1 + 0.02 * sin(t * 1.6)
+                let head = CGRect(x: s * 0.06, y: s * 0.08, width: s * 0.88 * breathe, height: s * 0.82 * breathe)
+                gc.fill(Path(roundedRect: head, cornerRadius: s * 0.3, style: .continuous), with: .color(accent.opacity(0.22)))
+                gc.stroke(Path(roundedRect: head, cornerRadius: s * 0.3, style: .continuous), with: .color(accent.opacity(0.7)), lineWidth: 1.5)
+
+                let listening = frame.phase == "listening" || frame.phase == "interrupting"
+                let thinking = frame.phase == "working" || frame.phase == "connecting"
+                let blink = reduceMotion ? 1 : (t.truncatingRemainder(dividingBy: 4) < 0.12 ? 0.1 : 1)
+                let eyeH = s * (listening ? 0.16 : 0.12) * blink
+                let look = thinking ? s * 0.04 : 0
+                for dx in [-0.2, 0.2] {
+                    let eye = CGRect(x: head.midX + s * dx - s * 0.04 + look, y: head.midY - s * 0.1 - eyeH / 2 - look, width: s * 0.08, height: max(2, eyeH))
+                    gc.fill(Path(ellipseIn: eye), with: .color(accent))
+                }
+                let happy = ["happy", "excited", "playful", "warm"].contains(frame.emotion)
+                let sad = ["concerned", "apologetic", "sad"].contains(frame.emotion)
+                let curve = (happy ? 0.55 : sad ? -0.35 : 0.2) * (0.4 + frame.intensity * 0.6)
+                let open = frame.phase == "speaking" ? frame.voiceLevel * s * 0.14 : 0
+                var mouth = Path()
+                let y = head.midY + s * 0.16
+                mouth.move(to: CGPoint(x: head.midX - s * 0.14, y: y))
+                mouth.addQuadCurve(to: CGPoint(x: head.midX + s * 0.14, y: y), control: CGPoint(x: head.midX, y: y + s * curve * 0.5 + open))
+                gc.stroke(mouth, with: .color(accent), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                if thinking && !reduceMotion {
+                    let a = t * 3
+                    let r = s * 0.46
+                    gc.fill(Path(ellipseIn: CGRect(x: s / 2 + cos(a) * r - 3, y: s / 2 + sin(a) * r - 3, width: 6, height: 6)), with: .color(accent))
+                }
+            }
+        }
+    }
+}
+
+/// Nova's voice-level meter as a row of rounded bars.
+private struct NovaMeterView: View {
+    let levels: [Double]
+    let accent: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
+                    Capsule()
+                        .fill(accent.opacity(0.25 + 0.75 * min(1, level)))
+                        .frame(height: max(2, geo.size.height * min(1, max(0, level))))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+        .accessibilityHidden(true)
+    }
+}

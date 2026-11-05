@@ -1278,6 +1278,7 @@ extension Defaults.Keys {
     static let shipAppearance = Key<ShipAppearance>("shipAppearance", default: .harbor)
     // MARK: Clock tab
     static let enableClockFeature = Key<Bool>("enableClockFeature", default: true)
+    static let enableNovaTab = Key<Bool>("enableNovaTab", default: true)
     /// App-wide 12/24-hour choice for the Clock tab and alarms; .system follows macOS.
     static let clockHourFormat = Key<ClockHourFormat>("clockHourFormat", default: .system)
     static let worldClockZones = Key<[String]>("worldClockZones", default: [])

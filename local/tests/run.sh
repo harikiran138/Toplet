@@ -15,7 +15,7 @@ swiftc -swift-version 5 -target arm64-apple-macosx14.6 -o "$T/state" "$HERE/stat
 echo "== asset lookup (shim + converted resources)"
 if [ -d "$HERE/../.work/resources" ]; then
   B="$T/T.app/Contents"; mkdir -p "$B/MacOS" "$B/Resources"
-  cp "$HERE"/../.work/resources/{bolt.png,spotlight.svg,desktop.jpeg,logo.png,Github.svg} "$B/Resources/"
+  cp "$HERE"/../.work/resources/{bolt.png,spotlight.svg,desktop.jpeg,logo2.png,Github.svg} "$B/Resources/"
   printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>local.assettest</string><key>CFBundleExecutable</key><string>T</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' > "$B/Info.plist"
   mkdir -p "$T/src"; cp "$HERE/../shims/AtollAssets.swift" "$T/src/AtollAssets.swift"; cp "$HERE/asset_lookup.swift" "$T/src/main.swift"
   swiftc -swift-version 5 -target arm64-apple-macosx14.6 -o "$B/MacOS/T" "$T/src/AtollAssets.swift" "$T/src/main.swift"

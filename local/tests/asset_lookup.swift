@@ -22,7 +22,7 @@ var failures = 0
 func expect(_ c: Bool, _ s: String) { print(c ? "PASS" : "FAIL", s); if !c { failures += 1 } }
 
 @MainActor func run() {
-    for name in ["bolt", "spotlight", "desktop", "logo", "Github"] {
+    for name in ["bolt", "spotlight", "desktop", "logo2", "Github"] {
         expect(NSImage(named: NSImage.Name(name)) != nil, "NSImage(named: \"\(name)\")")
         expect(nonTransparentPixels(Image(name).resizable()) > 0, "Image(\"\(name)\") renders pixels")
     }
