@@ -159,7 +159,7 @@ struct NotchVideoView: View {
     }
 
     private static func clock(_ seconds: Double) -> String {
-        let total = Int(seconds.isFinite ? max(0, seconds) : 0)
+        let total = seconds.isFinite ? Int(min(max(0, seconds), 86_400 * 365)) : 0
         let hours = total / 3600
         let rest = String(format: "%02d:%02d", total / 60 % 60, total % 60)
         return hours > 0 ? "\(hours):\(rest)" : rest

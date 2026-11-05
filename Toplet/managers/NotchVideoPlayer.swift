@@ -27,6 +27,20 @@ final class NotchVideoPlayer: NSObject, ObservableObject {
     /// YouTube refuses to play embeds that do not say which app is asking.
     private static let referer = "https://app.toplet.toplet"
     private static let messageName = "notchVideo"
+    private static let longestVideo: Double = 86_400 * 365
+    private static let longestTitle = 200
+    /// What the embedded player loads in its frames: YouTube itself, and Google's sign-in and ad frames.
+    private static let frameDomains = ["youtube.com", "youtube-nocookie.com", "google.com", "gstatic.com", "doubleclick.net", "googlesyndication.com"]
+
+    private static func isHost(_ host: String, in domain: String) -> Bool {
+        host == domain || host.hasSuffix("." + domain)
+    }
+
+    /// Values from the page are not trusted to be sensible.
+    private static func seconds(_ value: Any?) -> Double {
+        guard let number = value as? Double, number.isFinite else { return 0 }
+        return min(max(number, 0), longestVideo)
+    }
 
     /// Reports the video element's state to `userContentController`. The text of a player error is only ever displayed.
     private static let bridgeScript = """
@@ -146,18 +160,21 @@ final class NotchVideoPlayer: NSObject, ObservableObject {
 
 extension NotchVideoPlayer: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], video != nil else { return }
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, origin.protocol == "https", Self.isHost(origin.host.lowercased(), in: "youtube.com"),
+              let body = message.body as? [String: Any], video != nil
+        else { return }
         if body["kind"] as? String == "error" {
-            fail((body["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "YouTube can't play this video here.")
+            fail((body["message"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.longestTitle)) } ?? "YouTube can't play this video here.")
             return
         }
         isPlaying = body["playing"] as? Bool ?? false
         isMuted = body["muted"] as? Bool ?? false
-        time = body["time"] as? Double ?? 0
-        duration = body["duration"] as? Double ?? 0
+        time = Self.seconds(body["time"])
+        duration = Self.seconds(body["duration"])
         if let page = body["title"] as? String {
             let name = page.replacingOccurrences(of: " - YouTube", with: "")
-            if !name.isEmpty && name != "YouTube" { title = name }
+            if !name.isEmpty && name != "YouTube" { title = String(name.prefix(Self.longestTitle)) }
         }
         if phase == .loading { phase = .ready }
     }
@@ -165,17 +182,31 @@ extension NotchVideoPlayer: WKScriptMessageHandler {
 
 extension NotchVideoPlayer: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard action.targetFrame?.isMainFrame == true, let url = action.request.url, url.scheme != "about" else {
+        // No target frame means a new window: nothing loads here, and createWebViewWith hands it to the browser.
+        guard let frame = action.targetFrame else {
+            decisionHandler(.allow)
+            return
+        }
+        guard let url = action.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        if ["about:blank", "about:srcdoc"].contains(url.absoluteString) {
             decisionHandler(.allow)
             return
         }
         let host = url.host?.lowercased() ?? ""
-        let isYouTube = host == "youtube.com" || host.hasSuffix(".youtube.com")
-        if action.navigationType == .linkActivated {
+        guard url.scheme == "https" else {
+            decisionHandler(.cancel)
+            return
+        }
+        if !frame.isMainFrame {
+            decisionHandler(Self.frameDomains.contains { Self.isHost(host, in: $0) } ? .allow : .cancel)
+        } else if action.navigationType == .linkActivated {
             openInBrowser(url)
             decisionHandler(.cancel)
         } else {
-            decisionHandler(isYouTube ? .allow : .cancel)
+            decisionHandler(Self.isHost(host, in: "youtube.com") ? .allow : .cancel)
         }
     }
 

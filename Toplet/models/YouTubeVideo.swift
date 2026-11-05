@@ -6,6 +6,9 @@ struct YouTubeVideo: Equatable {
     let id: String
     var start: Int = 0
 
+    /// A link is pasted text: its start time is capped so that no value can overflow.
+    private static let longestStart = 86_400 * 365
+
     private static let idCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 
     static func isValidID(_ text: String) -> Bool {
@@ -43,7 +46,7 @@ struct YouTubeVideo: Equatable {
 
     /// "90", "90s" and "1h2m3s" all appear in shared links; anything else starts at the beginning.
     private static func seconds(_ text: String) -> Int {
-        if let plain = Int(text) { return max(0, plain) }
+        if let plain = Int(text) { return min(max(0, plain), longestStart) }
         var total = 0
         var number = ""
         for character in text {
@@ -51,8 +54,8 @@ struct YouTubeVideo: Equatable {
                 number.append(character)
                 continue
             }
-            guard let value = Int(number), let unit = ["h": 3600, "m": 60, "s": 1][String(character)] else { return 0 }
-            total += value * unit
+            guard let value = Int(number), value <= longestStart, let unit = ["h": 3600, "m": 60, "s": 1][String(character)] else { return 0 }
+            total = min(total + value * unit, longestStart)
             number = ""
         }
         return number.isEmpty ? total : 0
