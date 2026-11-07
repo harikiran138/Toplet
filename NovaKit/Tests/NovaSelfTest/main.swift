@@ -18,6 +18,10 @@ struct ParlarEventTests {
         check(ParlarEvent.decode(line: #"{"ui":"phase","phase":"listening","mic_muted":false,"voice_off":true}"#) == .phase(.listening, micMuted: false, voiceOff: true))
         check(ParlarEvent.decode(line: #"{"ui":"levels","user":0.4,"agent":1.7}"#) == .levels(user: 0.4, agent: 1))
         check(ParlarEvent.decode(line: #"{"ui":"tool","ok":false,"name":"Bash"}"#) == .tool(ok: false, name: "Bash"))
+        check(ParlarEvent.decode(line: #"{"ui":"wake","awake":true}"#) == .wake(awake: true))
+        check(ParlarEvent.decode(line: #"{"ui":"wake","awake":false}"#) == .wake(awake: false))
+        check((try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[],"awake":false}"#.utf8)))?.awake == false)
+        check((try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[]}"#.utf8)))?.awake == nil)
         check(ParlarEvent.decode(line: #"{"ui":"notice","text":"mic overloaded"}"#) == .notice("mic overloaded"))
         let caption = ParlarEvent.decode(line: #"{"ui":"caption","who":"user","text":"hi","partial":true}"#)
         check(caption == .caption(Caption(who: "user", text: "hi", session: nil, partial: true, call: nil)))
@@ -148,6 +152,12 @@ struct CompanionTests {
         check(Prompt.for(phase: .stopped, micMuted: true, isFnReady: false).plain == "▶ to talk")
         check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true).plain == "Listening…")
         check(Prompt.for(phase: .unavailable, micMuted: true, isFnReady: true).plain == "Voice is not running")
+        // wake gate: asleep says how to wake it; awake and no gate behave as before
+        check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true, awake: false).plain == "Asleep · say “Hey Nova”")
+        check(Prompt.for(phase: .ready, micMuted: false, isFnReady: true, awake: false).plain == "Asleep · say “Hey Nova”")
+        check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true, awake: true).plain == "Listening…")
+        check(Prompt.for(phase: .speaking, micMuted: false, isFnReady: true, awake: false).plain == "Speaking")
+        check(Prompt.for(phase: .ready, micMuted: true, isFnReady: false, awake: false).plain == "▶ to talk")
     }
 
     func dotMatrixLightsFromTheMiddleRowOut() {

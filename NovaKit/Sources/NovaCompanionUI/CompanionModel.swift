@@ -595,7 +595,7 @@ public final class CompanionModel: ObservableObject {
     public var isFnReady: Bool { settings.holdFnToTalk && permissions.isAccessibilityTrusted }
 
     public var prompt: Prompt {
-        Prompt.for(phase: parlar.phase, micMuted: parlar.micMuted, isFnReady: isFnReady)
+        Prompt.for(phase: parlar.phase, micMuted: parlar.micMuted, isFnReady: isFnReady, awake: parlar.awake)
     }
 
     public var headline: String {
@@ -654,7 +654,11 @@ public struct Prompt: Equatable, Sendable {
 
     public var plain: String { lead + (key ?? "") + tail }
 
-    public static func `for`(phase: VoicePhase, micMuted: Bool, isFnReady: Bool) -> Prompt {
+    public static func `for`(phase: VoicePhase, micMuted: Bool, isFnReady: Bool, awake: Bool? = nil) -> Prompt {
+        // With a wake gate, an open mic that is asleep hears only "Hey Nova": say so instead of "Listening…".
+        if awake == false, !micMuted, phase == .ready || phase == .listening || phase == .interrupting {
+            return Prompt(lead: "Asleep · say “Hey Nova”", tail: "")
+        }
         switch phase {
         case .unavailable: return Prompt(lead: "Voice is not running", tail: "")
         case .connecting: return Prompt(lead: "Connecting…", tail: "")

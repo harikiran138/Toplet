@@ -13,6 +13,8 @@ public final class ParlarClient: ObservableObject {
     @Published public private(set) var voiceOff = false
     @Published public private(set) var active = false
     @Published public private(set) var sessions: [VoiceSession] = []
+    /// parlard's wake gate: nil when it has none, false while asleep (nothing heard is kept).
+    @Published public private(set) var awake: Bool?
     /// Latest audio levels. Deliberately not published: they change 30 times a second, and
     /// publishing them redrew the whole companion each time. The meter reads them on its own tick.
     public private(set) var userLevel: Double = 0
@@ -188,6 +190,7 @@ public final class ParlarClient: ObservableObject {
         if micMuted != report.micMuted { micMuted = report.micMuted }
         if voiceOff != report.voiceOff { voiceOff = report.voiceOff }
         if sessions != report.sessions { sessions = report.sessions }
+        if awake != report.awake { awake = report.awake }
         if let id = report.sessions.first(where: \.focused)?.session { lastFocusedSession = id; lastFocusSeenAt = Date() }
     }
 
@@ -286,6 +289,8 @@ public final class ParlarClient: ObservableObject {
             agentLevel = agent
         case let .notice(text):
             notice = text
+        case let .wake(now):
+            if awake != now { awake = now }
         default:
             break
         }
