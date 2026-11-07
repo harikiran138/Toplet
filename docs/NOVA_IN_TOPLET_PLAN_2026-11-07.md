@@ -354,5 +354,6 @@ Notes for step 5 (from the Nova upgrade session, 2026-11-07):
 - On screen in the notch's Nova tab (screenshot `docs/nova-notch-switches-2026-11-08.png`): the personality row
   with Butler lit and the wake switch reading "Always listening". Both match parlard: `persona = "butler"` in
   config.toml and `wake_gate: false`, `wake_phrase: "Hey Jarvis"` in `ctl state`.
-- Not verified on screen: a tap on the switch flipping parlard. The notch's controls are not reachable by
-  System Events clicks or the accessibility tree. The ctl path is covered by unstartedClientReadsAndSwitchesTheWakeGate.
+- A tap on the switch reaches parlard: Toplet logged `wake gate off` at 01:13:51 (only a tap logs that), and
+  parlard reported `wake_gate: false` afterwards. The notch's controls cannot be pressed by automation (System Events
+  clicks or the accessibility tree), so the user tapped. A later tap did not show in the log.
