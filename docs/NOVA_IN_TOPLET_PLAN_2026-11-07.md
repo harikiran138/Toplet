@@ -301,3 +301,28 @@ ConversationStore. The real delivery gate goes into a local parlar fork. The mer
 | D5 | Keep the parlar Claude Code plugin for your terminal sessions after step 7? | Keep it for now; Nova's own session does not need it |
 | D6 | agent-dashboard mod: keep it for inside-the-terminal use, or retire it once Toplet shows subagents? | Keep for now, review after step 6 |
 | D7 | Is it fine that Nova's own session uses your Claude plan's usage when you talk to it? | Yes, with an idle limit |
+
+---
+
+## Handoff (2026-11-07, end of session)
+
+Branch `feat/nova-in-toplet` in the Toplet repo, all committed, **not pushed**.
+
+Done:
+- Step 0: Nova repo commits d0d3c7d and 9432a12 (on `fix/focus-on-launch`).
+- Step 1 (a1fb70c): `NovaKit/` added to the Toplet build; `local/tests/run.sh` runs NovaSelfTest.
+- Step 2 (c05c8b7, 1419db3): `NovaHost` + `NovaIntegration`; "Run Nova inside Toplet" switch, off by default.
+  Security fixes: hard links refused, git filter lookup uncached, approval answers only what was shown.
+- Synced with the Nova upgrade session: NovaKit modules identical to Nova `feat/wake-word` 4e1eed5 (ced5b60).
+- Live check: approved by the user in this session, run, and recorded above (ebbb040). Both apps restored;
+  the switch key was deleted, so the installed Toplet is unchanged. Last NovaSelfTest: 432 checks, 0 failed.
+
+Next:
+1. Step 3: Settings › Nova page bound to `NovaSettings` (no settings copy needed; shared `dev.nova.app`).
+2. Step 4: details (Now, Changes, Talk, Run) in Toplet; bring back the Details button; ⌃⌥Space.
+3. Look at Nova.app's ~1.4 GB memory (Nova repo, owner: the Nova upgrade session).
+4. See the Nova tab on screen once with the switch on (screen tools cannot reach Toplet; needs the user or a click).
+5. Before step 5 (retiring Nova.app), the user approves removing the login service; NovaKit re-syncs from
+   the Nova upgrade session's latest hash, applied as a diff.
+
+Open approvals: step 5 retirement of Nova.app and its LaunchAgent; pushing the branch.
