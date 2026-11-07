@@ -61,6 +61,8 @@ public final class NovaHost {
         turns = TurnTracer(storeURL: TurnTracer.defaultStoreURL)
         parlar = ParlarClient(pathOverride: { settings.parlarPath.isEmpty ? nil : settings.parlarPath })
         sessions = SessionManager(parlar: parlar)
+        // The voice-permission shadow log, as Nova.app keeps it (counts and tiers, never command text).
+        activity.shadowLogURL = PermissionShadow.defaultLogURL
         model = CompanionModel(isReadOnly: false, parlar: parlar, conversation: conversation, activity: activity,
                                sessions: sessions, emotion: emotion, settings: settings, permissions: permissions,
                                git: git, managed: managed, engine: engine, turns: turns, memory: memory,

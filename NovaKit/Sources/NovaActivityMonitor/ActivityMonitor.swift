@@ -35,6 +35,11 @@ public final class ActivityMonitor: ObservableObject {
     @Published public private(set) var milestones: [Milestone] = []
     /// Live transcript moments for the turn tracer: prompts, voice deliveries, say calls, turn ends.
     public let timeline = PassthroughSubject<TranscriptEvent, Never>()
+    /// Shadow-mode permission decisions (see `PermissionShadow`): counted here, and appended to
+    /// `shadowLogURL` when it is set (the real app only), mode 0600, no command text.
+    @Published public private(set) var shadowCounts: [VoicePermission.Decision: Int] = [:]
+    public var shadowLogURL: URL?
+    private var shadow = PermissionShadow()
     private var tracker = MilestoneTracker()
     /// True while reading the history already in the transcript: state catches up silently.
     private var isCatchingUp = false
@@ -107,6 +112,8 @@ public final class ActivityMonitor: ObservableObject {
             milestones.append(milestone)
             if milestones.count > 30 { milestones.removeFirst(milestones.count - 30) }
         }
+        // history is followed (who asked, what was read) but only live calls are recorded
+        if let record = shadow.feed(event), !isCatchingUp { recordShadow(record) }
         switch event {
         case .prompt, .voiceDelivered, .said, .turnEnded, .toolTimed:
             if !isCatchingUp { timeline.send(event) }
@@ -133,6 +140,18 @@ public final class ActivityMonitor: ObservableObject {
         case let .assistantText(text):
             lastReply = String(text.prefix(400))
         }
+    }
+
+    private func recordShadow(_ r: PermissionShadow.Record) {
+        shadowCounts[r.decision, default: 0] += 1
+        guard let url = shadowLogURL, let line = try? PermissionShadow.encoder.encode(r) else { return }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+        guard let h = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? h.close() }
+        _ = try? h.seekToEnd()
+        try? h.write(contentsOf: line + Data("\n".utf8))
     }
 
     func readRouting() {

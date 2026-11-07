@@ -151,6 +151,27 @@ struct CompanionTests {
         check(Prompt.for(phase: .stopped, micMuted: true, isFnReady: true).plain == "Hold fn to talk")
         check(Prompt.for(phase: .stopped, micMuted: true, isFnReady: false).plain == "▶ to talk")
         check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true).plain == "Listening…")
+        // local commands: HassIL-style templates, whole utterance only
+        check(Template.expand("mute [the] (mic|microphone)") == ["mute mic", "mute microphone", "mute the mic", "mute the microphone"])
+        check(Template.expand("(a|b [c]) d") == ["a d", "b c d", "b d"])
+        check(LocalCommand.match("Please be quiet.") == .quietOn)
+        check(LocalCommand.match("Nova, quiet mode on") == .quietOn)
+        check(LocalCommand.match("Turn off quiet mode, please.") == .quietOff)
+        check(LocalCommand.match("Mute the microphone.") == .mute)
+        check(LocalCommand.match("What did you say?") == .repeatLast)
+        check(LocalCommand.match("Hey Jarvis, say that again") == .repeatLast)
+        for instruction in ["Mute the TV in the living room", "what did you say about the failing tests",
+                            "be quiet about the deploy in the summary", "repeat the build with the flag off",
+                            "turn quiet mode on in the settings file", "please", "Nova", "say that again in French"] {
+            check(LocalCommand.match(instruction) == nil)
+        }
+        // every sentence belongs to one command only
+        do {
+            var seen: [String: LocalCommand] = [:]
+            var clash = false
+            for (command, list) in LocalCommand.templates { for t in list { for s in Template.expand(t) { if let o = seen[s], o != command { clash = true }; seen[s] = command } } }
+            check(!clash && seen.count > 20)
+        }
         // reply breakdown: tool time inside the reply window, the rest is the model
         do {
             var tm = TurnTimer()

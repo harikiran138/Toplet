@@ -281,6 +281,7 @@ public final class CompanionModel: ObservableObject {
         #endif
         guard !c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if Intent.of(c.text) == .statusQuestion { answerStatus() }
+        if let command = LocalCommand.match(c.text) { run(command) }
         checkDelivered(c.text, id: id)
         considerNewSession(c.text)
     }
@@ -431,6 +432,28 @@ public final class CompanionModel: ObservableObject {
     }
 
     public func dismissCompletion() { completionOffer = nil }
+
+    /// A spoken command Nova handles itself, at once (see `LocalCommand`). Claude still gets the words.
+    func run(_ command: LocalCommand) {
+        guard !isReadOnly else { return }
+        let said: String
+        switch command {
+        case .quietOn:
+            Task { await parlar.setQuiet(true); await parlar.refreshState() }
+            said = "Quiet mode on: captions only."
+        case .quietOff:
+            Task { await parlar.setQuiet(false); await parlar.refreshState() }
+            said = "Quiet mode off."
+        case .mute:
+            Task { await parlar.mute(); await parlar.refreshState() }
+            said = "Mic muted. Unmute with the mic button."
+        case .repeatLast:
+            guard let last = conversation.lines.last(where: { $0.speaker == .agent }) else { return }
+            said = "Claude said: \(last.text)"
+        }
+        conversation.addNova(said)
+        show(toast: said, for: 8)
+    }
 
     public func answerStatus() {
         let plan = activity.plan
