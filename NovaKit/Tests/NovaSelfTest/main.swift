@@ -151,6 +151,37 @@ struct CompanionTests {
         check(Prompt.for(phase: .stopped, micMuted: true, isFnReady: true).plain == "Hold fn to talk")
         check(Prompt.for(phase: .stopped, micMuted: true, isFnReady: false).plain == "▶ to talk")
         check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true).plain == "Listening…")
+        // reply breakdown: tool time inside the reply window, the rest is the model
+        do {
+            var tm = TurnTimer()
+            let t0 = Date(timeIntervalSince1970: 1_000_000)
+            tm.released(text: "run the tests", at: t0)
+            tm.tool(id: "early", started: true, at: t0.addingTimeInterval(-5)) // started before delivery
+            tm.delivered(at: t0.addingTimeInterval(1))
+            tm.tool(id: "early", started: false, at: t0.addingTimeInterval(3)) // 2 s counted, not 8
+            tm.tool(id: "bash", started: true, at: t0.addingTimeInterval(4))
+            tm.tool(id: "bash", started: false, at: t0.addingTimeInterval(10)) // 6 s
+            tm.tool(id: "never-started", started: false, at: t0.addingTimeInterval(10))
+            tm.said(at: t0.addingTimeInterval(12))
+            check(tm.open.first?.replyMs == 11_000)
+            check(tm.open.first?.toolMs == 8_000)
+            tm.tool(id: "late", started: true, at: t0.addingTimeInterval(13))
+            tm.tool(id: "late", started: false, at: t0.addingTimeInterval(20)) // after the reply: not counted
+            check(tm.open.first?.toolMs == 8_000)
+            let s = TurnSummary.of(tm.open)
+            check(s.tools?.median == 8_000 && s.model?.median == 3_000)
+            // an old record without the field still decodes and counts as no tool time
+            let old = try? JSONDecoder().decode(TurnRecord.self, from: Data(#"{"releasedAt":0,"words":3,"intent":"instruction","replyMs":4000,"interruptions":0}"#.utf8))
+            check(old?.toolMs == nil && TurnSummary.of(old.map { [$0] } ?? []).model == nil) // not measured: left out
+            check(TurnSummary.of(old.map { [$0] } ?? []).reply?.median == 4_000)
+        }
+        // transcript: a tool call and its result carry their times
+        do {
+            let use = TranscriptParser.parse(line: #"{"type":"assistant","timestamp":"2026-11-07T10:00:00.000Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#)
+            let res = TranscriptParser.parse(line: #"{"type":"user","timestamp":"2026-11-07T10:00:02.500Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#)
+            check(use.contains { if case .toolTimed("t1", true, .some) = $0 { return true }; return false })
+            check(res.contains { if case .toolTimed("t1", false, .some) = $0 { return true }; return false })
+        }
         check(Prompt.for(phase: .unavailable, micMuted: true, isFnReady: true).plain == "Voice is not running")
         // wake gate: asleep says how to wake it; awake and no gate behave as before
         check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true, awake: false).plain == "Asleep · say “Hey Nova”")

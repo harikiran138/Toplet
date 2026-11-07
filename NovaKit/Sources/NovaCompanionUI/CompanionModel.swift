@@ -147,6 +147,8 @@ public final class CompanionModel: ObservableObject {
             case let .said(_, at):
                 self?.turns.said(at: at ?? Date())
                 self?.events.replied(at: at ?? Date())
+            case let .toolTimed(id, started, at):
+                self?.turns.tool(id: id, started: started, at: at ?? Date())
             default: break
             }
         }.store(in: &bag)

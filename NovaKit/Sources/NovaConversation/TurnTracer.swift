@@ -16,6 +16,10 @@ public struct TurnRecord: Codable, Equatable, Sendable {
     public var deliveryMs: Int?
     /// From Claude receiving the words to its first spoken reply (model and tool time).
     public var replyMs: Int?
+    /// The part of `replyMs` spent in tool calls (shell, file reads, searches); the rest is the
+    /// model itself. As Pipecat's latency breakdown attributes a turn to each stage. nil in records
+    /// written before it was measured.
+    public var toolMs: Int?
     /// From release to the first sound of Claude's voice.
     public var firstAudioMs: Int?
     /// Times you were cut off or cut Claude off during this turn.
@@ -36,6 +40,8 @@ public struct TurnTimer: Sendable {
     private var speechStart: Date?
     private var lastVoiced: Date?
     private var interruptions = 0
+    /// Start times of tool calls still running, by call id.
+    private var toolStarts: [String: Date] = [:]
     public private(set) var open: [TurnRecord] = []
 
     public init() {}
@@ -71,6 +77,7 @@ public struct TurnTimer: Sendable {
     public mutating func delivered(at: Date) {
         guard let i = open.firstIndex(where: { $0.deliveryMs == nil && $0.releasedAt <= at.addingTimeInterval(2) }) else { return }
         open[i].deliveryMs = max(0, ms(open[i].releasedAt, at))
+        open[i].toolMs = 0 // measured from here; nil means a record from before the breakdown
     }
 
     /// Claude spoke (transcript time of its say call).
@@ -78,6 +85,20 @@ public struct TurnTimer: Sendable {
         guard let i = open.firstIndex(where: { $0.deliveryMs != nil && $0.replyMs == nil }) else { return }
         let deliveredAt = open[i].releasedAt.addingTimeInterval(Double(open[i].deliveryMs ?? 0) / 1000)
         open[i].replyMs = max(0, ms(deliveredAt, at))
+    }
+
+    /// A tool call started or finished (transcript time). A finished call's time counts toward each
+    /// turn that Claude had received and not yet answered, from whichever came later: the call's
+    /// start or the delivery.
+    public mutating func tool(id: String, started: Bool, at: Date) {
+        if started { toolStarts[id] = at; return }
+        guard let start = toolStarts.removeValue(forKey: id) else { return }
+        for i in open.indices where open[i].deliveryMs != nil && open[i].replyMs == nil {
+            let deliveredAt = open[i].releasedAt.addingTimeInterval(Double(open[i].deliveryMs ?? 0) / 1000)
+            let from = max(start, deliveredAt)
+            guard at > from else { continue }
+            open[i].toolMs = (open[i].toolMs ?? 0) + ms(from, at)
+        }
     }
 
     /// Whole seconds the oldest turn has waited for Claude Code to receive it, once that passes
@@ -115,6 +136,9 @@ public struct TurnSummary: Equatable, Sendable {
     public var delivery: Stat?
     public var reply: Stat?
     public var firstAudio: Stat?
+    /// The reply split in two: time in tool calls, and the model's own time.
+    public var tools: Stat?
+    public var model: Stat?
     public var interruptions: Int
 
     public static func of(_ records: [TurnRecord]) -> TurnSummary {
@@ -129,6 +153,8 @@ public struct TurnSummary: Equatable, Sendable {
             delivery: stat(records.compactMap(\.deliveryMs)),
             reply: stat(records.compactMap(\.replyMs)),
             firstAudio: stat(records.compactMap(\.firstAudioMs)),
+            tools: stat(records.compactMap { r in r.replyMs.flatMap { reply in r.toolMs.map { min(reply, $0) } } }),
+            model: stat(records.compactMap { r in r.replyMs.flatMap { reply in r.toolMs.map { max(0, reply - $0) } } }),
             interruptions: records.reduce(0) { $0 + $1.interruptions }
         )
     }
@@ -174,6 +200,7 @@ public final class TurnTracer: ObservableObject {
 
     public func delivered(at: Date) { timer.delivered(at: at); collect(now: Date()) }
     public func said(at: Date) { timer.said(at: at); collect(now: Date()) }
+    public func tool(id: String, started: Bool, at: Date) { timer.tool(id: id, started: started, at: at) }
 
     private func startTicking() {
         guard tick == nil else { return }

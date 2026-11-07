@@ -800,6 +800,8 @@ struct TimingSection: View {
             row("After you stop talking", summary.endOfTurn)
             row("Until Claude gets it", summary.delivery)
             row("Until Claude replies", summary.reply)
+            row("   running tools", summary.tools)
+            row("   thinking", summary.model)
             row("Until you hear it", summary.firstAudio)
         }
         .font(.system(size: 11))

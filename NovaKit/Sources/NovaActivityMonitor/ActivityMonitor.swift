@@ -108,7 +108,7 @@ public final class ActivityMonitor: ObservableObject {
             if milestones.count > 30 { milestones.removeFirst(milestones.count - 30) }
         }
         switch event {
-        case .prompt, .voiceDelivered, .said, .turnEnded:
+        case .prompt, .voiceDelivered, .said, .turnEnded, .toolTimed:
             if !isCatchingUp { timeline.send(event) }
         case .toolOutput:
             break

@@ -46,6 +46,8 @@ public enum TranscriptEvent: Equatable, Sendable {
     case toolOutput(id: String, text: String)
     /// Claude finished its turn (the Stop hook ran).
     case turnEnded(at: Date?)
+    /// A tool call started (`started`) or finished, at transcript time: for the reply-time breakdown.
+    case toolTimed(id: String, started: Bool, at: Date?)
 }
 
 /// One call to a plan tool: the desktop app's `update_plan`, or Claude Code's `TodoWrite`.
@@ -132,11 +134,13 @@ public enum TranscriptParser {
                 guard let id = block["id"] as? String, let name = block["name"] as? String else { continue }
                 let input = block["input"] as? [String: Any] ?? [:]
                 events.append(.toolUse(id: id, name: displayName(name), summary: summary(name: name, input: input)))
+                if at != nil { events.append(.toolTimed(id: id, started: true, at: at)) }
                 if displayName(name) == "say", let spoken = input["text"] as? String { events.append(.said(text: spoken, at: at)) }
                 if let plan = planUpdate(name: name, input: input) { events.append(.plan(plan)) }
             case "tool_result":
                 guard let id = block["tool_use_id"] as? String else { continue }
                 events.append(.toolResult(id: id, isError: block["is_error"] as? Bool ?? false))
+                if at != nil { events.append(.toolTimed(id: id, started: false, at: at)) }
                 let output = (block["content"] as? String) ?? ((block["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n") ?? "")
                 if !output.isEmpty { events.append(.toolOutput(id: id, text: String(output.suffix(600)))) }
             case "text" where type == "assistant":
