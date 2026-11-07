@@ -94,6 +94,7 @@ struct NovaSettingsPage: View {
                 Text("Privacy")
             }
         }
+        .navigationTitle("Nova")
         .onAppear { permissions.refresh() }
     }
 

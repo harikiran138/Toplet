@@ -322,11 +322,17 @@ Resumed after the limit reset (same day):
 - Step 4 (3b2a8c0): `DetailsPanel` (new NovaKit file, sent to the Nova session) shown under the notch by the
   Details button and ⌃⌥Space while Nova runs inside Toplet.
 - NovaKit synced with Nova f437c0e (turn timing); NovaSelfTest 449 checks, 0 failed; Toplet debug build 0 errors.
-- Steps 3 and 4 not run live yet.
+- Steps 3 and 4 live check (user approved; debug build of f818e31): Nova started inside Toplet once the user
+  answered macOS's Downloads prompt for the new build. ⌃⌥Space opened the details under the notch with live
+  data (session, activity, tasks, timing, voice engine) and closed them again. The details' Settings button
+  opened Settings › Nova with "Running inside Toplet" and the real dev.nova.app values. Found and fixed: the
+  page header said "General" (missing navigationTitle). Toplet with Nova inside, details closed: 2–6 % CPU,
+  ~155 MB; no Nova errors. Restored as before (switch key deleted; Nova.app under its login service).
+- Seen in Nova's voice health: 123 of the last 228 heard lines were dropped with no session listening, mostly
+  after voice went idle. Worth a look by the Nova upgrade session.
 
 Next:
-1. A live look at steps 3–4 (needs Nova.app and Toplet quit briefly, with the user's yes, as before).
-2. Step 6 (join with AgentCenter) can start without that; step 5 needs the user's typed yes.
+1. Step 6 (join with AgentCenter) can start without that; step 5 needs the user's typed yes.
 3. Look at Nova.app's ~1.4 GB memory (Nova repo, owner: the Nova upgrade session).
 4. See the Nova tab on screen once with the switch on (screen tools cannot reach Toplet; needs the user or a click).
 5. Before step 5 (retiring Nova.app), the user approves removing the login service; NovaKit re-syncs from
