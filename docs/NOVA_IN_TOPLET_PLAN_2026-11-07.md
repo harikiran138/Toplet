@@ -196,6 +196,19 @@ Nothing is installed over `~/Applications/Toplet.app` without the user's yes.
 Steps 1–5 are the "move in" and can land in about the time it took to build the Nova tab. Steps 6–7 are
 where "runs by itself" becomes true for Nova's own conversation.
 
+### Step 2 live check (2026-11-07, debug build of 1419db3, user approved quitting both apps)
+
+| Check | Result |
+|---|---|
+| Switch turned on while Toplet runs | Nova started within seconds, no relaunch needed (log `nova: start`) |
+| Lock | Toplet held `nova.lock`; opening Nova.app then stepped aside on its own |
+| Voice link | `parlar ctl watch` ran as Toplet's child, and stopped when Toplet quit |
+| Toplet, switch off | 6–14 % CPU, ~227 MB |
+| Toplet, switch on | 8–19 % CPU, 223–252 MB, no steady growth over ~1 min; no Nova errors in the log |
+| Nova.app alone, for comparison | ~6 % CPU, **~1.4 GB** memory (README says 88 MB: worth a look in the Nova repo) |
+| Restore | test build quit, switch key deleted, installed Toplet and Nova.app back, Nova.app under its login service again, OSDUIHelper not stopped |
+| Not checked | the Nova tab on screen: the screen tools cannot reach Toplet from `~/Applications` (not indexed), and nothing switches the tab without a click. Frames are covered by `hostFrameHasEveryFieldTheNotchReads`. |
+
 ## 7. Risks
 
 | Risk | Why it matters | Guard |
