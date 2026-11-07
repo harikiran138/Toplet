@@ -24,15 +24,27 @@ public enum PanelRules {
 public enum FocusRules {
     public static let cooldown: TimeInterval = 20
 
+    /// Sessions that held focus, most recent first, that `history` keeps.
+    public static let historyLimit = 10
+
     /// The session to focus, or nil. Never steals focus: only acts while a conversation is on and nothing is
-    /// focused, and picks the one remembered from before, or the only one attached.
+    /// focused, and picks the one remembered from before, else the most recent earlier focus still attached
+    /// (`history`, newest first), else the only one attached. With several attached and none of them focused
+    /// before, it does not guess: your words must not reach a session you were not talking to.
     public static func sessionToFocus(
-        ids: [String], focusedID: String?, remembered: String?, isLive: Bool, secondsSinceAttempt: TimeInterval?
+        ids: [String], focusedID: String?, remembered: String?, isLive: Bool, secondsSinceAttempt: TimeInterval?,
+        history: [String] = []
     ) -> String? {
         guard isLive, focusedID == nil, !ids.isEmpty else { return nil }
         if let last = secondsSinceAttempt, last < cooldown { return nil }
         if let remembered, ids.contains(remembered) { return remembered }
+        if let earlier = history.first(where: ids.contains) { return earlier }
         return ids.count == 1 ? ids[0] : nil
+    }
+
+    /// `history` with `id` moved to the front, capped at `historyLimit`.
+    public static func remember(_ id: String, in history: [String]) -> [String] {
+        Array(([id] + history.filter { $0 != id }).prefix(historyLimit))
     }
 }
 
@@ -58,3 +70,22 @@ public enum VoiceKeepAlive {
     }
 }
 
+
+
+/// The wake phrase from parlar's config.toml: the first `[wake] models` file, "hey_jarvis.onnx" → "Hey Jarvis".
+public enum WakePhrase {
+    public static func from(config: String) -> String {
+        var inWake = false
+        for raw in config.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") { inWake = line == "[wake]"; continue }
+            guard inWake, line.hasPrefix("models"), let q = line.firstIndex(of: "\"") else { continue }
+            let rest = line[line.index(after: q)...]
+            guard let end = rest.firstIndex(of: "\"") else { continue }
+            let file = URL(fileURLWithPath: String(rest[..<end])).deletingPathExtension().lastPathComponent
+            let words = file.split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == " " }).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            if !words.isEmpty { return words.joined(separator: " ") }
+        }
+        return "Hey Nova"
+    }
+}

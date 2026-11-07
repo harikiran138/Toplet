@@ -69,6 +69,8 @@ public final class CompanionModel: ObservableObject {
     private var seenFailures = 0
     private var lastFocusAttempt: Date?
     private var rememberedFocus: String?
+    /// Sessions that held voice focus, newest first: where focus goes back when the focused one ends.
+    private var focusHistory: [String] = []
     private var housekeeper: Timer?
     /// Dropped utterances already resent or offered, so none is ever sent twice.
     private var handledDrops: [String] = []
@@ -254,11 +256,15 @@ public final class CompanionModel: ObservableObject {
     func refocusIfNeeded(_ now: Date = Date()) {
         let list = parlar.sessions
         let focusedID = list.first(where: \.focused)?.session
-        if let focusedID { rememberedFocus = focusedID }
+        if let focusedID {
+            rememberedFocus = focusedID
+            if focusHistory.first != focusedID { focusHistory = FocusRules.remember(focusedID, in: focusHistory) }
+        }
         guard settings.autoRefocus, !isReadOnly else { return }
         guard let id = FocusRules.sessionToFocus(
             ids: list.compactMap(\.session), focusedID: focusedID, remembered: rememberedFocus,
-            isLive: parlar.phase.isLive, secondsSinceAttempt: lastFocusAttempt.map { now.timeIntervalSince($0) }
+            isLive: parlar.phase.isLive, secondsSinceAttempt: lastFocusAttempt.map { now.timeIntervalSince($0) },
+            history: focusHistory
         ) else { return }
         lastFocusAttempt = now
         // Logged so a real repair can be confirmed later: log show --predicate 'subsystem == "dev.nova.app"'
@@ -619,8 +625,12 @@ public final class CompanionModel: ObservableObject {
 
     public var isFnReady: Bool { settings.holdFnToTalk && permissions.isAccessibilityTrusted }
 
+    /// The phrase that wakes parlard: its first acoustic wake word model (`hey_jarvis.onnx` → "Hey Jarvis"),
+    /// read from parlar's config, else "Hey Nova" (the spoken phrase the text gate accepts).
+    public lazy var wakePhrase: String = WakePhrase.from(config: (try? String(contentsOfFile: NSHomeDirectory() + "/.config/parlar/config.toml", encoding: .utf8)) ?? "")
+
     public var prompt: Prompt {
-        Prompt.for(phase: parlar.phase, micMuted: parlar.micMuted, isFnReady: isFnReady, awake: parlar.awake)
+        Prompt.for(phase: parlar.phase, micMuted: parlar.micMuted, isFnReady: isFnReady, awake: parlar.awake, wakePhrase: wakePhrase)
     }
 
     public var headline: String {
@@ -679,10 +689,10 @@ public struct Prompt: Equatable, Sendable {
 
     public var plain: String { lead + (key ?? "") + tail }
 
-    public static func `for`(phase: VoicePhase, micMuted: Bool, isFnReady: Bool, awake: Bool? = nil) -> Prompt {
-        // With a wake gate, an open mic that is asleep hears only "Hey Nova": say so instead of "Listening…".
+    public static func `for`(phase: VoicePhase, micMuted: Bool, isFnReady: Bool, awake: Bool? = nil, wakePhrase: String = "Hey Nova") -> Prompt {
+        // With a wake gate, an open mic that is asleep hears only the wake phrase: say so instead of "Listening…".
         if awake == false, !micMuted, phase == .ready || phase == .listening || phase == .interrupting {
-            return Prompt(lead: "Asleep · say “Hey Nova”", tail: "")
+            return Prompt(lead: "Asleep · say “\(wakePhrase)”", tail: "")
         }
         switch phase {
         case .unavailable: return Prompt(lead: "Voice is not running", tail: "")

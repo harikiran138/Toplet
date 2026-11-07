@@ -210,6 +210,11 @@ struct CompanionTests {
         check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true, awake: true).plain == "Listening…")
         check(Prompt.for(phase: .speaking, micMuted: false, isFnReady: true, awake: false).plain == "Speaking")
         check(Prompt.for(phase: .ready, micMuted: true, isFnReady: false, awake: false).plain == "▶ to talk")
+        check(Prompt.for(phase: .ready, micMuted: false, isFnReady: false, awake: false, wakePhrase: "Hey Jarvis").plain == "Asleep · say “Hey Jarvis”")
+        check(WakePhrase.from(config: "[wake]\nnames = [\"jarvis\"]\nmodels = [\"hey_jarvis.onnx\"]\n") == "Hey Jarvis")
+        check(WakePhrase.from(config: "[wake]\nmodels = [\"/abs/hey_nova.onnx\"]\n") == "Hey Nova")
+        check(WakePhrase.from(config: "[voice]\nmodels = [\"x.onnx\"]\n[wake]\nnames = [\"nova\"]\n") == "Hey Nova")
+        check(WakePhrase.from(config: "") == "Hey Nova")
     }
 
     func dotMatrixLightsFromTheMiddleRowOut() {
@@ -1020,6 +1025,12 @@ struct AutoRuleTests {
         check(FocusRules.sessionToFocus(ids: ["a"], focusedID: nil, remembered: "a", isLive: true, secondsSinceAttempt: 5) == nil)
         check(FocusRules.sessionToFocus(ids: ["a"], focusedID: nil, remembered: "gone", isLive: true, secondsSinceAttempt: 60) == "a")
         check(FocusRules.sessionToFocus(ids: [], focusedID: nil, remembered: "a", isLive: true, secondsSinceAttempt: nil) == nil)
+        // the focused session ended with several still attached (the 123-turn drop on 7 Nov): back to the
+        // most recent earlier focus that is still there; with no earlier focus among them, no guess
+        check(FocusRules.sessionToFocus(ids: ["x", "b", "c"], focusedID: nil, remembered: "gone", isLive: true, secondsSinceAttempt: nil, history: ["gone", "c", "b"]) == "c")
+        check(FocusRules.sessionToFocus(ids: ["x", "y"], focusedID: nil, remembered: "gone", isLive: true, secondsSinceAttempt: nil, history: ["gone", "z"]) == nil)
+        check(FocusRules.remember("b", in: ["a", "b", "c"]) == ["b", "a", "c"])
+        check(FocusRules.remember("n", in: (0..<10).map(String.init)).count == FocusRules.historyLimit)
     }
 
     func keepAliveRestartsOnlyAnUnattendedStop() {
