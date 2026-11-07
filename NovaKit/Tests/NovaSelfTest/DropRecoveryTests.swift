@@ -49,6 +49,9 @@ struct DropRecoveryTests {
         check(!DropRecovery.confirmedDropped(logTail: log, text: "Okay. But Oh")) // delivered, not dropped: never resend
         check(!DropRecovery.confirmedDropped(logTail: log, text: "Something never heard"))
         check(!DropRecovery.confirmedDropped(logTail: log, text: "   "))
+        // the wake-gate parlard logs a word count only: that never confirms, so Nova asks before resending
+        let quiet = "heard u7 with no session in focus, dropped (4 words)"
+        check(!DropRecovery.confirmedDropped(logTail: quiet, text: "Can you open chat?"))
         check(!DropRecovery.confirmedDropped(logTail: "", text: "A Noah Can you open chat?")) // log unreadable: ask
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-drop-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -13,13 +13,48 @@ import Foundation
 /// is one of them.
 public enum LocalCommand: String, CaseIterable, Sendable {
     case quietOn, quietOff, mute, repeatLast
+    /// Voice personality presets (parlar's `[voice] persona`).
+    case personaConcise, personaButler, personaCoach, personaNeutral
 
     public static let templates: [LocalCommand: [String]] = [
         .quietOn: ["[turn] quiet mode on", "turn on quiet mode", "[switch to] captions only", "(be|go) quiet [mode]"],
         .quietOff: ["[turn] quiet mode off", "turn off quiet mode", "(talk|speak) (to me|out loud) again", "voice on"],
         .mute: ["mute [the] (mic|microphone)", "mute yourself", "mute"],
         .repeatLast: ["what did you (say|just say)", "say that again", "repeat (that|yourself|the last [thing])", "come again"],
+        .personaConcise: ["(switch to|use) concise [mode|personality|voice]", "be (more concise|brief|briefer)", "keep it short"],
+        .personaButler: ["(switch to|use) butler [mode|personality|voice]", "talk like a butler"],
+        .personaCoach: ["(switch to|use) coach [mode|personality|voice]", "talk like a coach"],
+        .personaNeutral: ["(switch to|use) (neutral|normal) [mode|personality|voice]", "(talk|speak) normally [again]", "drop the personality"],
     ]
+
+    /// The parlar preset a persona command picks, else nil.
+    public var persona: String? {
+        switch self {
+        case .personaConcise: return "concise"
+        case .personaButler: return "butler"
+        case .personaCoach: return "coach"
+        case .personaNeutral: return "neutral"
+        default: return nil
+        }
+    }
+
+    /// parlar's config.toml with `[voice] persona` set to `preset`; every other line kept.
+    public static func setting(persona preset: String, in config: String) -> String {
+        var lines = config.isEmpty ? [] : config.components(separatedBy: "\n")
+        if lines.last == "" { lines.removeLast() }
+        let entry = "persona = \"\(preset)\""
+        guard let voice = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "[voice]" }) else {
+            return (lines + (lines.isEmpty ? [] : [""]) + ["[voice]", entry]).joined(separator: "\n") + "\n"
+        }
+        var end = voice + 1
+        while end < lines.count, !lines[end].trimmingCharacters(in: .whitespaces).hasPrefix("[") { end += 1 }
+        if let i = (voice + 1 ..< end).first(where: { lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("persona") }) {
+            lines[i] = entry
+        } else {
+            lines.insert(entry, at: voice + 1)
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
 
     /// Courtesy words and fillers around a command ("please", "Nova", "um"): dropped before matching.
     static let around: Set<String> = ["please", "nova", "atlas", "jarvis", "hey", "um", "uh", "okay", "ok", "now", "thanks"]

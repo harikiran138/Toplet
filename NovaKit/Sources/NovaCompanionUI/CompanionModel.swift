@@ -456,6 +456,18 @@ public final class CompanionModel: ObservableObject {
         case .repeatLast:
             guard let last = conversation.lines.last(where: { $0.speaker == .agent }) else { return }
             said = "Claude said: \(last.text)"
+        case .personaConcise, .personaButler, .personaCoach, .personaNeutral:
+            guard let preset = command.persona else { return }
+            // parlar reads it at every delivery: the next spoken message uses it
+            let path = NSHomeDirectory() + "/.config/parlar/config.toml"
+            let old = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            do {
+                try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try LocalCommand.setting(persona: preset, in: old).write(toFile: path, atomically: true, encoding: .utf8)
+                said = "Voice personality: \(preset)."
+            } catch {
+                said = "Could not change the voice personality."
+            }
         }
         conversation.addNova(said)
         show(toast: said, for: 8)

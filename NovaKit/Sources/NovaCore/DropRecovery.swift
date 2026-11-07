@@ -41,6 +41,8 @@ public enum DropRecovery {
     }
 
     /// parlard's own log is the proof that the words were dropped: `heard uN with no session in focus, dropped: <text>`.
+    /// The wake-gate build logs only a word count (`dropped (K words)`), which proves nothing about which words, so
+    /// such lines never confirm: Nova then asks before resending, the safe side.
     /// Focus could vanish in the moment between delivery and Nova's state check; without this line in the log,
     /// an automatic resend could deliver the words twice, so the person is asked instead.
     public static func confirmedDropped(logTail: String, text: String) -> Bool {
@@ -48,7 +50,8 @@ public enum DropRecovery {
         guard !want.isEmpty else { return false }
         let marker = " with no session in focus, dropped: "
         return logTail.split(separator: "\n").suffix(400).contains { line in
-            guard line.hasPrefix("heard u"), let r = line.range(of: marker) else { return false }
+            guard line.hasPrefix("heard u") else { return false }
+            guard let r = line.range(of: marker) else { return false }
             let dropped = line[r.upperBound...].trimmingCharacters(in: .whitespaces)
             // parlard may log a shorter final than the caption Nova saw (or the other way round): one must contain the other.
             return !dropped.isEmpty && (want.hasPrefix(dropped) || dropped.hasPrefix(want))

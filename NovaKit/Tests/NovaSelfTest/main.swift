@@ -165,6 +165,17 @@ struct CompanionTests {
                             "turn quiet mode on in the settings file", "please", "Nova", "say that again in French"] {
             check(LocalCommand.match(instruction) == nil)
         }
+        // voice personality: commands and the config edit
+        check(LocalCommand.match("Switch to butler mode.") == .personaButler)
+        check(LocalCommand.match("Nova, be more concise") == .personaConcise)
+        check(LocalCommand.match("talk normally again") == .personaNeutral)
+        check(LocalCommand.match("switch to butler mode for the report") == nil)
+        let cfg = "[wake]\nnames = [\"jarvis\"]\n\n[voice]\nname = \"kokoro_af_heart\"\n"
+        let set1 = LocalCommand.setting(persona: "butler", in: cfg)
+        check(set1 == "[wake]\nnames = [\"jarvis\"]\n\n[voice]\npersona = \"butler\"\nname = \"kokoro_af_heart\"\n")
+        check(LocalCommand.setting(persona: "concise", in: set1).contains("persona = \"concise\"") && !LocalCommand.setting(persona: "concise", in: set1).contains("butler"))
+        check(LocalCommand.setting(persona: "coach", in: "[wake]\nidle_seconds = 20\n") == "[wake]\nidle_seconds = 20\n\n[voice]\npersona = \"coach\"\n")
+        check(LocalCommand.setting(persona: "coach", in: "") == "[voice]\npersona = \"coach\"\n")
         // every sentence belongs to one command only
         do {
             var seen: [String: LocalCommand] = [:]
