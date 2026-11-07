@@ -205,12 +205,12 @@ struct CompanionTests {
         }
         check(Prompt.for(phase: .unavailable, micMuted: true, isFnReady: true).plain == "Voice is not running")
         // wake gate: asleep says how to wake it; awake and no gate behave as before
-        check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true, awake: false).plain == "Asleep · say “Hey Nova”")
-        check(Prompt.for(phase: .ready, micMuted: false, isFnReady: true, awake: false).plain == "Asleep · say “Hey Nova”")
+        check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true, awake: false).plain == "Say “Hey Nova”")
+        check(Prompt.for(phase: .ready, micMuted: false, isFnReady: true, awake: false).plain == "Say “Hey Nova”")
         check(Prompt.for(phase: .listening, micMuted: false, isFnReady: true, awake: true).plain == "Listening…")
         check(Prompt.for(phase: .speaking, micMuted: false, isFnReady: true, awake: false).plain == "Speaking")
         check(Prompt.for(phase: .ready, micMuted: true, isFnReady: false, awake: false).plain == "▶ to talk")
-        check(Prompt.for(phase: .ready, micMuted: false, isFnReady: false, awake: false, wakePhrase: "Hey Jarvis").plain == "Asleep · say “Hey Jarvis”")
+        check(Prompt.for(phase: .ready, micMuted: false, isFnReady: false, awake: false, wakePhrase: "Hey Jarvis").plain == "Say “Hey Jarvis”")
         check(WakePhrase.from(config: "[wake]\nnames = [\"jarvis\"]\nmodels = [\"hey_jarvis.onnx\"]\n") == "Hey Jarvis")
         check(WakePhrase.from(config: "[wake]\nmodels = [\"/abs/hey_nova.onnx\"]\n") == "Hey Nova")
         check(WakePhrase.from(config: "[voice]\nmodels = [\"x.onnx\"]\n[wake]\nnames = [\"nova\"]\n") == "Hey Nova")

@@ -692,7 +692,7 @@ public struct Prompt: Equatable, Sendable {
     public static func `for`(phase: VoicePhase, micMuted: Bool, isFnReady: Bool, awake: Bool? = nil, wakePhrase: String = "Hey Nova") -> Prompt {
         // With a wake gate, an open mic that is asleep hears only the wake phrase: say so instead of "Listening…".
         if awake == false, !micMuted, phase == .ready || phase == .listening || phase == .interrupting {
-            return Prompt(lead: "Asleep · say “\(wakePhrase)”", tail: "")
+            return Prompt(lead: "Say “\(wakePhrase)”", tail: "")
         }
         switch phase {
         case .unavailable: return Prompt(lead: "Voice is not running", tail: "")
