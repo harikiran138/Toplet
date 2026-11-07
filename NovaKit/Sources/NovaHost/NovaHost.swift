@@ -75,6 +75,8 @@ public final class NovaHost {
         guard !isRunning else { return .alreadyRunning }
         guard lock.acquire() else { return .lockedByAnotherNova }
         isRunning = true
+        // The personality you chose last, as Nova.app restores it first.
+        model.restorePersona()
         parlar.start()
         emotion.start()
         engine.start()

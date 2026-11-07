@@ -33,6 +33,7 @@ struct SafetyTests {
         permissionShadowFollowsTheTurn()
         personaPickerSetsParlarsSetting()
         wakeGateStateComesFromParlard()
+        styleAndPersonaPersist()
     }
 
     /// The details Toplet shows under the notch render on their own, every tab, at a readable width.
@@ -60,7 +61,8 @@ struct SafetyTests {
         check(host.model.persona == "neutral")
         check(host.model.setPersona("butler"))
         check(host.model.persona == "butler")
-        check(LocalCommand.personas == ["neutral", "concise", "butler", "coach"])
+        check(Array(LocalCommand.personas.prefix(4)) == ["neutral", "concise", "butler", "coach"]) // the pickers' first four
+        check(LocalCommand.personas.contains("friend") && LocalCommand.personas.contains("witty"))
         other.release()
     }
 
@@ -276,6 +278,34 @@ struct SafetyTests {
         check(model.pauseLearning == "0.9 s, still learning (2 of 5 pauses)")
         parlar.apply(VoiceStateReport(phase: .ready, active: true, micMuted: false, voiceOff: false, sessions: [], learnedPauseMs: 480, turnHoldMs: 770, pausesSeen: 12))
         check(model.pauseLearning == "0.8 s, learned from 12 pauses")
+    }
+
+    /// Reactions become a style file of numbers and labels (0600) that parlar reads; "forget that" undoes one,
+    /// and a lost personality comes back from Nova's settings at launch.
+    func styleAndPersonaPersist() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-style-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let config = dir.appendingPathComponent("config.toml").path
+        try? "[wake]\nnames = [\"jarvis\"]\n".write(toFile: config, atomically: true, encoding: .utf8)
+        let model = Self.makeModel(readOnly: false, parlar: ParlarClient(pathOverride: { "/nonexistent" }))
+        model.parlarConfigPath = config
+        model.learnStyle(from: "that's too long")
+        model.learnStyle(from: "please explain the deploy")  // an ordinary request: nothing learned
+        check(model.style.length == -1 && model.style.learned == ["asked for shorter replies"])
+        let attrs = try? FileManager.default.attributesOfItem(atPath: model.stylePath)
+        check((attrs?[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        model.run(.styleForget)
+        check(model.style.isEmpty)
+        model.learnStyle(from: "be serious")
+        model.run(.styleReset)
+        check(model.style.isEmpty)
+        // the personality is saved in Nova too, and written back when the config loses it
+        check(model.setPersona("witty") && model.settings.voicePersona == "witty")
+        try? "[wake]\nnames = [\"jarvis\"]\n".write(toFile: config, atomically: true, encoding: .utf8) // config rewritten
+        check(model.persona == "neutral")
+        model.restorePersona()
+        check(model.persona == "witty")
     }
 
     /// The built-in Nova and Nova.app share one lock file, so only one of them ever steers voice.

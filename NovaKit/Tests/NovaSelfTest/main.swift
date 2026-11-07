@@ -188,6 +188,33 @@ struct CompanionTests {
         check(LocalCommand.persona(inConfig: "[voice]\npersona = \"Coach\"  # warm\n") == "coach")
         check(LocalCommand.persona(inConfig: "[voice]\npersona = \"pirate\"\n") == "neutral")
         check(LocalCommand.persona(inConfig: "[wake]\npersona = \"butler\"\n") == "neutral")
+        // friend / witty presets, style undo and reset
+        check(LocalCommand.match("switch to witty mode") == .personaWitty && LocalCommand.match("be my friend") == .personaFriend)
+        check(LocalCommand.match("Nova, forget that") == .styleForget && LocalCommand.match("reset my style") == .styleReset)
+        check(LocalCommand.personas == ["neutral", "concise", "butler", "coach", "friend", "witty"])
+        // learned style: whole-utterance reactions only, bounded, undoable, laughs rate-limited
+        do {
+            check(StyleProfile.reaction("That's too long.")?.key == .length)
+            check(StyleProfile.reaction("haha")?.key == .humor)
+            check(StyleProfile.reaction("make the report shorter") == nil) // a task, not a reaction
+            check(StyleProfile.reaction("be serious about the deadline in the summary") == nil)
+            var p = StyleProfile()
+            let t0 = Date(timeIntervalSince1970: 0)
+            check(p.learn(from: "too long", now: t0) == "asked for shorter replies" && p.length == -1)
+            p.learn(from: "too long", now: t0); p.learn(from: "too long", now: t0)
+            check(p.length == -2) // bounded
+            check(p.learn(from: "haha", now: t0) != nil && p.humor == 1)
+            check(p.learn(from: "lol", now: t0.addingTimeInterval(60)) == nil) // laughs: once a half hour
+            check(p.learn(from: "lol", now: t0.addingTimeInterval(31 * 60)) != nil && p.humor == 2)
+            check(p.summary == "very short replies, lots of humour")
+            check(p.forgetLast() == "enjoyed a joke" && p.humor == 1)
+            check(p.learn(from: "be serious", now: t0) != nil && p.humor == 0)
+            let json = String(decoding: (try? StyleProfile.encoder.encode(p)) ?? Data(), as: UTF8.self)
+            check(json.contains("\"length\":-2") && !json.contains("too long")) // labels only, never the words
+        }
+        check(PersonaRestore.toWrite(config: "[wake]\nnames = [\"jarvis\"]\n", saved: "butler") == "butler")
+        check(PersonaRestore.toWrite(config: "[voice]\npersona = \"coach\"\n", saved: "butler") == nil) // the config wins
+        check(PersonaRestore.toWrite(config: "", saved: "") == nil && PersonaRestore.toWrite(config: "", saved: "neutral") == nil)
         // every sentence belongs to one command only
         do {
             var seen: [String: LocalCommand] = [:]

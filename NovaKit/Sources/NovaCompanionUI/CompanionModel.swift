@@ -287,7 +287,7 @@ public final class CompanionModel: ObservableObject {
         #endif
         guard !c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if Intent.of(c.text) == .statusQuestion { answerStatus() }
-        if let command = LocalCommand.match(c.text) { run(command) }
+        if let command = LocalCommand.match(c.text) { run(command) } else { learnStyle(from: c.text) }
         checkDelivered(c.text, id: id)
         considerNewSession(c.text)
     }
@@ -440,7 +440,7 @@ public final class CompanionModel: ObservableObject {
     public func dismissCompletion() { completionOffer = nil }
 
     /// A spoken command Nova handles itself, at once (see `LocalCommand`). Claude still gets the words.
-    func run(_ command: LocalCommand) {
+    public func run(_ command: LocalCommand) {
         guard !isReadOnly else { return }
         let said: String
         switch command {
@@ -456,7 +456,13 @@ public final class CompanionModel: ObservableObject {
         case .repeatLast:
             guard let last = conversation.lines.last(where: { $0.speaker == .agent }) else { return }
             said = "Claude said: \(last.text)"
-        case .personaConcise, .personaButler, .personaCoach, .personaNeutral:
+        case .styleForget:
+            guard let label = updateStyle({ $0.forgetLast() }) else { return }
+            said = "Forgotten: \(label)."
+        case .styleReset:
+            updateStyle { profile in profile = StyleProfile(); return "reset" }
+            said = "Style reset: back to the personality as it is."
+        case .personaConcise, .personaButler, .personaCoach, .personaNeutral, .personaFriend, .personaWitty:
             guard let preset = command.persona else { return }
             said = setPersona(preset) ? "Voice personality: \(preset)." : "Could not change the voice personality."
         }
@@ -481,11 +487,53 @@ public final class CompanionModel: ObservableObject {
         do {
             try FileManager.default.createDirectory(atPath: (parlarConfigPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             try LocalCommand.setting(persona: preset, in: old).write(toFile: parlarConfigPath, atomically: true, encoding: .utf8)
+            settings.voicePersona = preset
             objectWillChange.send()
             return true
         } catch {
             return false
         }
+    }
+
+    /// At launch: give parlar's config back the personality you chose if the config lost it (rewritten or
+    /// new). A personality already in the config wins, and Nova's setting follows it.
+    public func restorePersona() {
+        guard !isReadOnly else { return }
+        let config = (try? String(contentsOfFile: parlarConfigPath, encoding: .utf8)) ?? ""
+        if let preset = PersonaRestore.toWrite(config: config, saved: settings.voicePersona) {
+            setPersona(preset)
+        } else if persona != settings.voicePersona {
+            settings.voicePersona = persona
+        }
+    }
+
+    /// parlar's `style.json`, beside its config: what Nova learned from your reactions.
+    public var stylePath: String { (parlarConfigPath as NSString).deletingLastPathComponent + "/style.json" }
+
+    public var style: StyleProfile {
+        (try? Data(contentsOf: URL(fileURLWithPath: stylePath))).flatMap { try? StyleProfile.decoder.decode(StyleProfile.self, from: $0) } ?? StyleProfile()
+    }
+
+    /// Change the style profile and save it (0600). Returns what `change` returns.
+    @discardableResult
+    func updateStyle(_ change: (inout StyleProfile) -> String?) -> String? {
+        guard !isReadOnly else { return nil }
+        var profile = style
+        let result = change(&profile)
+        guard result != nil, let data = try? StyleProfile.encoder.encode(profile) else { return result }
+        let dir = (stylePath as NSString).deletingLastPathComponent
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        if (try? data.write(to: URL(fileURLWithPath: stylePath), options: .atomic)) != nil {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stylePath)
+        }
+        objectWillChange.send()
+        return result
+    }
+
+    /// A short reaction ("too long", "be serious", a laugh) nudges the learned style.
+    func learnStyle(from text: String) {
+        guard let label = updateStyle({ $0.learn(from: text) }) else { return }
+        show(toast: "Noted: \(label).", for: 4)
     }
 
     public func answerStatus() {

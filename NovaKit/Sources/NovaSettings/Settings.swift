@@ -35,6 +35,8 @@ public final class NovaSettings: ObservableObject {
     @Published public var keepVoiceOn: Bool { didSet { defaults.set(keepVoiceOn, forKey: Keys.keepVoiceOn) } }
     /// Open a new Claude session by itself when you ask for new work while the current one is busy.
     @Published public var autoNewSession: Bool { didSet { defaults.set(autoNewSession, forKey: Keys.autoNewSession) } }
+    /// The voice personality you chose, kept here too so a rewritten parlar config gets it back at launch.
+    @Published public var voicePersona: String { didSet { defaults.set(voicePersona, forKey: Keys.voicePersona) } }
 
     public static let scaleRange = 0.3...1.8
     public static let scaleStep = 0.1
@@ -65,6 +67,7 @@ public final class NovaSettings: ObservableObject {
         static let autoRefocus = "autoRefocus"
         static let autoNewSession = "autoNewSession"
         static let keepVoiceOn = "keepVoiceOn"
+        static let voicePersona = "voicePersona"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -89,5 +92,6 @@ public final class NovaSettings: ObservableObject {
         autoRefocus = defaults.bool(forKey: Keys.autoRefocus)
         autoNewSession = defaults.bool(forKey: Keys.autoNewSession)
         keepVoiceOn = defaults.bool(forKey: Keys.keepVoiceOn)
+        voicePersona = defaults.string(forKey: Keys.voicePersona) ?? ""
     }
 }

@@ -14,7 +14,9 @@ import Foundation
 public enum LocalCommand: String, CaseIterable, Sendable {
     case quietOn, quietOff, mute, repeatLast
     /// Voice personality presets (parlar's `[voice] persona`).
-    case personaConcise, personaButler, personaCoach, personaNeutral
+    case personaConcise, personaButler, personaCoach, personaNeutral, personaFriend, personaWitty
+    /// The learned style (`StyleProfile`): undo the last change, or clear it.
+    case styleForget, styleReset
 
     public static let templates: [LocalCommand: [String]] = [
         .quietOn: ["[turn] quiet mode on", "turn on quiet mode", "[switch to] captions only", "(be|go) quiet [mode]"],
@@ -24,6 +26,10 @@ public enum LocalCommand: String, CaseIterable, Sendable {
         .personaConcise: ["(switch to|use) concise [mode|personality|voice]", "be (more concise|brief|briefer)", "keep it short"],
         .personaButler: ["(switch to|use) butler [mode|personality|voice]", "talk like a butler"],
         .personaCoach: ["(switch to|use) coach [mode|personality|voice]", "talk like a coach"],
+        .personaFriend: ["(switch to|use) friend[ly] [mode|personality|voice]", "be (my friend|friendly|more friendly)", "talk like a friend"],
+        .personaWitty: ["(switch to|use) (witty|funny) [mode|personality|voice]", "be (witty|funny|funnier)"],
+        .styleForget: ["forget that", "forget (the|that) last (thing|change)", "undo that [style] change"],
+        .styleReset: ["reset (my|your|the) style", "forget my style", "clear (my|your|the) style"],
         .personaNeutral: ["(switch to|use) (neutral|normal) [mode|personality|voice]", "(talk|speak) normally [again]", "drop the personality"],
     ]
 
@@ -34,12 +40,14 @@ public enum LocalCommand: String, CaseIterable, Sendable {
         case .personaButler: return "butler"
         case .personaCoach: return "coach"
         case .personaNeutral: return "neutral"
+        case .personaFriend: return "friend"
+        case .personaWitty: return "witty"
         default: return nil
         }
     }
 
     /// parlar's voice personality presets, in the order the pickers show them.
-    public static let personas = ["neutral", "concise", "butler", "coach"]
+    public static let personas = ["neutral", "concise", "butler", "coach", "friend", "witty"]
 
     /// `[voice] persona` in parlar's config.toml text, or "neutral" when it is not set.
     public static func persona(inConfig config: String) -> String {
