@@ -176,6 +176,11 @@ struct CompanionTests {
         check(LocalCommand.setting(persona: "concise", in: set1).contains("persona = \"concise\"") && !LocalCommand.setting(persona: "concise", in: set1).contains("butler"))
         check(LocalCommand.setting(persona: "coach", in: "[wake]\nidle_seconds = 20\n") == "[wake]\nidle_seconds = 20\n\n[voice]\npersona = \"coach\"\n")
         check(LocalCommand.setting(persona: "coach", in: "") == "[voice]\npersona = \"coach\"\n")
+        check(LocalCommand.persona(inConfig: set1) == "butler")
+        check(LocalCommand.persona(inConfig: cfg) == "neutral")
+        check(LocalCommand.persona(inConfig: "[voice]\npersona = \"Coach\"  # warm\n") == "coach")
+        check(LocalCommand.persona(inConfig: "[voice]\npersona = \"pirate\"\n") == "neutral")
+        check(LocalCommand.persona(inConfig: "[wake]\npersona = \"butler\"\n") == "neutral")
         // every sentence belongs to one command only
         do {
             var seen: [String: LocalCommand] = [:]

@@ -38,6 +38,23 @@ public enum LocalCommand: String, CaseIterable, Sendable {
         }
     }
 
+    /// parlar's voice personality presets, in the order the pickers show them.
+    public static let personas = ["neutral", "concise", "butler", "coach"]
+
+    /// `[voice] persona` in parlar's config.toml text, or "neutral" when it is not set.
+    public static func persona(inConfig config: String) -> String {
+        var inVoice = false
+        for raw in config.components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") { inVoice = line == "[voice]"; continue }
+            guard inVoice, line.hasPrefix("persona"), let eq = line.firstIndex(of: "=") else { continue }
+            let value = line[line.index(after: eq)...].split(separator: "#").first.map(String.init) ?? ""
+            let name = value.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"")).lowercased()
+            return personas.contains(name) ? name : "neutral"
+        }
+        return "neutral"
+    }
+
     /// parlar's config.toml with `[voice] persona` set to `preset`; every other line kept.
     public static func setting(persona preset: String, in config: String) -> String {
         var lines = config.isEmpty ? [] : config.components(separatedBy: "\n")

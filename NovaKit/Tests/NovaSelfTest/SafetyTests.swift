@@ -30,6 +30,7 @@ struct SafetyTests {
         hostIgnoresCommandsWhileStopped()
         voicePermissionTiersAndTaint()
         permissionShadowFollowsTheTurn()
+        personaPickerSetsParlarsSetting()
     }
 
     /// The details Toplet shows under the notch render on their own, every tab, at a readable width.
@@ -189,6 +190,26 @@ struct SafetyTests {
         check(!line.contains("origin main") && line.contains("\"tool\":\"Bash\""))
         _ = s.feed(.prompt(text: "fix the typo", viaVoice: false, at: nil), now: t)
         check(s.feed(.toolUse(id: "4", name: "Edit", summary: "y.swift"), now: t)?.decision == .allow) // new typed turn, untainted
+    }
+
+    /// The personality picker and the voice command set the same parlar setting; read-only runs never write it.
+    func personaPickerSetsParlarsSetting() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-persona-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("config.toml").path
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? "[wake]\nnames = [\"jarvis\"]\n".write(toFile: path, atomically: true, encoding: .utf8)
+        let model = Self.makeModel(readOnly: false, parlar: ParlarClient(pathOverride: { "/nonexistent" }))
+        model.parlarConfigPath = path
+        check(model.persona == "neutral")
+        check(model.setPersona("butler") && model.persona == "butler")
+        check(!model.setPersona("pirate") && model.persona == "butler")
+        model.run(.personaCoach) // what "switch to coach mode" does
+        check(model.persona == "coach")
+        check(((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").hasPrefix("[wake]\nnames = [\"jarvis\"]\n"))
+        let watcher = Self.makeModel(readOnly: true, parlar: ParlarClient(pathOverride: { "/nonexistent" }))
+        watcher.parlarConfigPath = path
+        check(!watcher.setPersona("concise") && watcher.persona == "coach")
     }
 
     /// The built-in Nova and Nova.app share one lock file, so only one of them ever steers voice.

@@ -345,4 +345,4 @@ Notes for step 5 (from the Nova upgrade session, 2026-11-07):
   in place gets the app killed by macOS (OS_REASON_CODESIGNING).
 - parlard now runs the local wake-word fork: `ctl state` has `awake`, `ctl watch` sends `{"ui":"wake"}`, and no
   captions arrive while asleep. NovaKit's ParlarClient handles this; Toplet reads parlar only through it.
-- NovaKit is in step with Nova 503e48b.
+- NovaKit is in step with Nova dcba2d4.

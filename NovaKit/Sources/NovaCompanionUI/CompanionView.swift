@@ -361,6 +361,7 @@ struct ExpandedPanel: View {
                 Text(activity.title ?? activity.project ?? "No session followed")
                     .font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 Spacer()
+                personaPicker
                 sessionPicker
             }
             HStack(spacing: 10) {
@@ -372,6 +373,23 @@ struct ExpandedPanel: View {
             }
             .font(.system(size: 12)).foregroundStyle(NovaTheme.text.opacity(0.7))
         }
+    }
+
+    /// The voice personality, the same setting as saying "switch to butler mode".
+    private var personaPicker: some View {
+        let current = model.persona
+        return Menu {
+            ForEach(LocalCommand.personas, id: \.self) { preset in
+                Button { model.setPersona(preset) } label: {
+                    if preset == current { Label(preset.capitalized, systemImage: "checkmark") } else { Text(preset.capitalized) }
+                }
+            }
+        } label: {
+            Label(current.capitalized, systemImage: "theatermasks").font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Voice personality: how Claude talks to you (also by voice: \"switch to butler mode\")")
     }
 
     private var sessionPicker: some View {

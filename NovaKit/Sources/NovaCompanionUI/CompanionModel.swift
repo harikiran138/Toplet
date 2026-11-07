@@ -458,19 +458,34 @@ public final class CompanionModel: ObservableObject {
             said = "Claude said: \(last.text)"
         case .personaConcise, .personaButler, .personaCoach, .personaNeutral:
             guard let preset = command.persona else { return }
-            // parlar reads it at every delivery: the next spoken message uses it
-            let path = NSHomeDirectory() + "/.config/parlar/config.toml"
-            let old = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
-            do {
-                try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-                try LocalCommand.setting(persona: preset, in: old).write(toFile: path, atomically: true, encoding: .utf8)
-                said = "Voice personality: \(preset)."
-            } catch {
-                said = "Could not change the voice personality."
-            }
+            said = setPersona(preset) ? "Voice personality: \(preset)." : "Could not change the voice personality."
         }
         conversation.addNova(said)
         show(toast: said, for: 8)
+    }
+
+    /// parlar's config file, where the voice personality lives (`[voice] persona`). Tests point it elsewhere.
+    public var parlarConfigPath = NSHomeDirectory() + "/.config/parlar/config.toml"
+
+    /// The voice personality now set in parlar's config (neutral when none is).
+    public var persona: String {
+        LocalCommand.persona(inConfig: (try? String(contentsOfFile: parlarConfigPath, encoding: .utf8)) ?? "")
+    }
+
+    /// Sets the voice personality, as the spoken "switch to butler mode" does. parlar reads it at every
+    /// delivery, so the next spoken message uses it. Returns whether it was written.
+    @discardableResult
+    public func setPersona(_ preset: String) -> Bool {
+        guard !isReadOnly, LocalCommand.personas.contains(preset) else { return false }
+        let old = (try? String(contentsOfFile: parlarConfigPath, encoding: .utf8)) ?? ""
+        do {
+            try FileManager.default.createDirectory(atPath: (parlarConfigPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try LocalCommand.setting(persona: preset, in: old).write(toFile: parlarConfigPath, atomically: true, encoding: .utf8)
+            objectWillChange.send()
+            return true
+        } catch {
+            return false
+        }
     }
 
     public func answerStatus() {
