@@ -60,6 +60,19 @@ struct NovaSettingsPage: View {
             }
 
             Section {
+                Picker("Voice personality", selection: Binding(get: { integration.persona }, set: { integration.setPersona($0) })) {
+                    ForEach(integration.personas, id: \.self) { Text($0.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .settingsHighlight(id: highlightID("Voice personality"))
+                Text("The same setting as saying “switch to butler mode”. parlar uses it from the next thing Claude says.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Personality")
+            }
+
+            Section {
                 Toggle("Start talking when Nova starts", isOn: $settings.autoStartVoice)
                     .settingsHighlight(id: highlightID("Start talking when Nova starts"))
                 Toggle("Follow the session that has voice focus", isOn: $settings.followFocusedSession)
@@ -95,7 +108,10 @@ struct NovaSettingsPage: View {
             }
         }
         .navigationTitle("Nova")
-        .onAppear { permissions.refresh() }
+        .onAppear {
+            permissions.refresh()
+            integration.refreshPersona()
+        }
     }
 
     private var statusText: String {

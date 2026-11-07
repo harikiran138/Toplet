@@ -1,6 +1,7 @@
 import Combine
 import Defaults
 import Foundation
+import NovaConversation
 import NovaHost
 import NovaPermissions
 import NovaSettings
@@ -59,6 +60,23 @@ final class NovaIntegration: ObservableObject {
     /// Nova's preferences (domain `dev.nova.app`) for the Settings page. Building the host starts nothing.
     var settings: NovaSettings { host.settings }
     var permissions: PermissionCenter { host.permissions }
+
+    /// The voice personality (parlar's `[voice] persona`): neutral, concise, butler or coach.
+    @Published private(set) var persona = "neutral"
+    var personas: [String] { LocalCommand.personas }
+
+    /// Reads the personality from parlar's config; a spoken "switch to butler mode" changes it from outside.
+    func refreshPersona() {
+        let now = host.model.persona
+        if now != persona { persona = now }
+    }
+
+    /// Sets the personality through Nova's own `setPersona`, exactly what the spoken command does. It works whether
+    /// Nova runs inside Toplet or in Nova.app: the setting is parlar's file, and parlar reads it at every delivery.
+    func setPersona(_ preset: String) {
+        if host.model.setPersona(preset) { persona = preset }
+        NovaIntegrationLog.note("persona set")
+    }
 
     /// Call once from applicationDidFinishLaunching.
     func configure() {

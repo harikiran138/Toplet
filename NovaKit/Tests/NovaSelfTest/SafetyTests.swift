@@ -28,6 +28,7 @@ struct SafetyTests {
         approvalAnswersOnlyWhatWasShown()
         detailsPanelDrawsWithoutThePill()
         hostIgnoresCommandsWhileStopped()
+        hostSetsPersonaWhileNovaAppRuns()
         voicePermissionTiersAndTaint()
         permissionShadowFollowsTheTurn()
         personaPickerSetsParlarsSetting()
@@ -42,6 +43,24 @@ struct SafetyTests {
             guard let image = renderer.nsImage else { check(false); continue }
             check(image.size.width >= 420 && image.size.height > 100)
         }
+    }
+
+    /// Toplet's personality picker works while Nova.app runs Nova: the host is not started, but the setting is
+    /// parlar's file, written by the same setPersona the voice command uses.
+    func hostSetsPersonaWhileNovaAppRuns() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-hostpersona-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let other = NovaLock(url: dir.appendingPathComponent("nova.lock"))
+        check(other.acquire())
+        let host = NovaHost(defaults: scratchDefaults(), lock: NovaLock(url: dir.appendingPathComponent("nova.lock")))
+        check(host.start() == .lockedByAnotherNova)
+        host.model.parlarConfigPath = dir.appendingPathComponent("config.toml").path
+        check(host.model.persona == "neutral")
+        check(host.model.setPersona("butler"))
+        check(host.model.persona == "butler")
+        check(LocalCommand.personas == ["neutral", "concise", "butler", "coach"])
+        other.release()
     }
 
     /// A host that is not running (Nova.app has the lock) does nothing for the notch's buttons or the details.

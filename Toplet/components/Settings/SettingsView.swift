@@ -504,6 +504,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .aiAgents, title: "Sound when an agent finishes", keywords: ["agents","notify","finish","sound","done"], highlightID: SettingsTab.aiAgents.highlightID(for: "Sound when an agent finishes")),
         SettingsSearchEntry(tab: .aiAgents, title: "Agents panel height", keywords: ["agents","height","size","panel","notch","taller"], highlightID: SettingsTab.aiAgents.highlightID(for: "Agents panel height")),
         SettingsSearchEntry(tab: .nova, title: "Run Nova inside Toplet", keywords: ["nova","voice","built-in","nova.app","assistant","parlar"], highlightID: SettingsTab.nova.highlightID(for: "Run Nova inside Toplet")),
+        SettingsSearchEntry(tab: .nova, title: "Voice personality", keywords: ["nova","persona","personality","butler","coach","concise","neutral","voice"], highlightID: SettingsTab.nova.highlightID(for: "Voice personality")),
         SettingsSearchEntry(tab: .nova, title: "Hold fn to talk", keywords: ["nova","fn","push to talk","voice","accessibility"], highlightID: SettingsTab.nova.highlightID(for: "Hold fn to talk")),
         SettingsSearchEntry(tab: .nova, title: "Start talking when Nova starts", keywords: ["nova","voice","auto start","conversation"], highlightID: SettingsTab.nova.highlightID(for: "Start talking when Nova starts")),
         SettingsSearchEntry(tab: .nova, title: "Open a new session for new work", keywords: ["nova","new session","claude","voice","work"], highlightID: SettingsTab.nova.highlightID(for: "Open a new session for new work")),

@@ -47,6 +47,7 @@ struct NotchNovaView: View {
                 }
                 NovaMeterView(levels: frame.levels, accent: accent)
                     .frame(height: 16)
+                NovaPersonaRow(accent: accent)
             }
             controls(frame, accent: accent)
         }
@@ -195,5 +196,34 @@ private struct NovaMeterView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Nova's voice personality, switchable while you talk: the same setting as the spoken "switch to butler mode".
+/// The current one is lit; it is re-read every few seconds, so a spoken switch shows here too.
+struct NovaPersonaRow: View {
+    @ObservedObject private var integration = NovaIntegration.shared
+    let accent: Color
+    private let refresh = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(integration.personas, id: \.self) { preset in
+                let isOn = preset == integration.persona
+                Button { integration.setPersona(preset) } label: {
+                    Text(preset.capitalized)
+                        .font(.system(size: 10, weight: isOn ? .semibold : .regular))
+                        .foregroundStyle(isOn ? .white : .white.opacity(0.65))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(isOn ? accent.opacity(0.4) : Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Voice personality \(preset)")
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+        .onAppear { integration.refreshPersona() }
+        .onReceive(refresh) { _ in integration.refreshPersona() }
     }
 }
