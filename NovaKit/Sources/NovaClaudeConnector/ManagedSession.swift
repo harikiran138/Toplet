@@ -164,8 +164,6 @@ public final class ManagedSession: ObservableObject {
         run(prompt: trimmed, allowed: [])
     }
 
-    /// Allows the pending calls that can be allowed narrowly, and asks Claude to continue.
-    /// Calls with no safe rule are not allowed; Claude is told to find another way.
     /// Allows the calls only if they are still exactly the ones the dialog showed. The list can change while a
     /// dialog is open (a voice-opened session ends with its own requests); then nothing is allowed and the
     /// caller shows the new list. Returns whether the shown calls were allowed.
@@ -182,6 +180,8 @@ public final class ManagedSession: ObservableObject {
         denyPending()
     }
 
+    /// Allows the pending calls that can be allowed narrowly, and asks Claude to continue.
+    /// Calls with no safe rule are not allowed; Claude is told to find another way.
     public func approvePending() {
         let all = pending
         guard !all.isEmpty else { return }
