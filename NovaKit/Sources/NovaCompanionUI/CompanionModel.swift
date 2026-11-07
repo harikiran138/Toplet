@@ -1,0 +1,730 @@
+import Combine
+import Foundation
+import NovaActivityMonitor
+import NovaClaudeConnector
+import NovaConversation
+import NovaCore
+import NovaEmotion
+import NovaPermissions
+import NovaSessionManager
+import NovaSettings
+import NovaVoice
+import SwiftUI
+
+/// Everything the companion draws, gathered from the modules, plus the actions its controls run.
+/// It holds no voice state of its own: parlar is the single source of truth.
+@MainActor
+public final class CompanionModel: ObservableObject {
+    public let parlar: ParlarClient
+    public let conversation: ConversationStore
+    public let activity: ActivityMonitor
+    public let sessions: SessionManager
+    public let emotion: EmotionMonitor
+    public let settings: NovaSettings
+    public let permissions: PermissionCenter
+    public let git: GitChangesMonitor
+    public let managed: ManagedSession
+    public let engine: EngineMonitor
+    public let turns: TurnTracer
+    /// One line per utterance step, for NovaBench and for finding lost speech (no words kept).
+    public let events: UtteranceLog
+    private var droppedID: String?
+    /// When a live conversation stopped, and whether you stopped it in Nova (then it stays stopped).
+    private var voiceStoppedAt: Date?
+    private var voiceStoppedByUser = false
+    private var voiceRestarts: [Date] = []
+    private var gaveUpRestarting = false
+    /// When Nova opened sessions of its own (for the cool-down and the hourly limit).
+    private var autoOpens: [Date] = []
+    /// The task Nova is tracking for the session it opened; `id` is set once pm.py has it.
+    private var managedTask: (title: String, id: String?)?
+    public let memory: PersonalMemory
+    /// A task Claude's work just gave proof for: Nova offers to mark it done; you decide.
+    @Published public private(set) var completionOffer: (task: MemoryTask, evidence: String)?
+    /// Words parlar released while no session was listening: shown with a Resend button.
+    @Published public private(set) var droppedSpeech: String?
+    /// The speech doctor's last report (read-only), shown on request.
+    @Published public private(set) var voiceHealth: VoiceHealth?
+    @Published public var memoryDraft = ""
+    @Published public var editingNoteID: String?
+    @Published public var editDraft = ""
+    /// Asks the app to show a folder picker for a new managed session.
+    public var chooseFolder: () -> Void = {}
+    @Published public var runDraft = ""
+
+    public enum Tab: String, CaseIterable, Identifiable {
+        case now = "Now", changes = "Changes", talk = "Talk", run = "Run"
+        public var id: String { rawValue }
+    }
+    @Published public var tab: Tab = .now
+    /// True while the pointer is over the pill: the size controls at its corner show.
+    @Published public var isHoveringPill = false { didSet { if isHoveringPill { noteInteraction() } } }
+    /// The size and screen point where a corner drag began (screen coordinates, so the
+    /// panel moving while it resizes does not skew the drag).
+    var resizeStart: (scale: Double, point: CGPoint)?
+    private var didAutoStart = false
+    // Housekeeping: when the details last mattered, whether the person closed them, and the voice-focus repair.
+    private var lastInteraction = Date()
+    private var lastUserClosed: Date?
+    private var seenFailures = 0
+    private var lastFocusAttempt: Date?
+    private var rememberedFocus: String?
+    private var housekeeper: Timer?
+    /// Dropped utterances already resent or offered, so none is ever sent twice.
+    private var handledDrops: [String] = []
+
+    @Published public var isExpanded = false
+    /// The composer's text. Kept here: the command line tools lack SwiftUI's @State macro.
+    @Published public var draft = ""
+    /// The level meter has its own small state: a change redraws only the dots, never the whole
+    /// companion (at 15 times a second that was most of Nova's CPU during a conversation).
+    public let meter = LevelMeter()
+    public var levels: [Double] { meter.levels }
+    @Published public private(set) var status: String?
+    /// A short notice under the pill (parlard stopped or came back, a mic problem); clears itself.
+    @Published public private(set) var toast: String?
+    @Published public private(set) var devices = AudioDevices()
+    private var toastWork: DispatchWorkItem?
+    private var wasLive = false
+    private var wasUnavailable = false
+
+    private var bag = Set<AnyCancellable>()
+    /// Meter state: the newest level parlard sent, and the level drawn now, which falls off
+    /// smoothly when parlard goes quiet (it sends nothing below 1 %).
+    private var latestLevel = 0.0
+    private var shownLevel = 0.0
+    private var meterTimer: Timer?
+
+    /// Probe, snapshot and measuring runs: Nova watches but never acts. It does not start voice,
+    /// move voice focus, change task states or save the conversation.
+    public let isReadOnly: Bool
+
+    public init(
+        isReadOnly: Bool = false,
+        parlar: ParlarClient, conversation: ConversationStore, activity: ActivityMonitor, sessions: SessionManager,
+        emotion: EmotionMonitor, settings: NovaSettings, permissions: PermissionCenter, git: GitChangesMonitor, managed: ManagedSession, engine: EngineMonitor, turns: TurnTracer, memory: PersonalMemory,
+        events: UtteranceLog? = nil
+    ) {
+        self.events = events ?? UtteranceLog()
+        self.isReadOnly = isReadOnly
+        self.engine = engine
+        self.turns = turns
+        self.memory = memory
+        self.git = git
+        self.managed = managed
+        self.parlar = parlar
+        self.conversation = conversation
+        self.activity = activity
+        self.sessions = sessions
+        self.emotion = emotion
+        self.settings = settings
+        self.permissions = permissions
+
+        // Redraw when any module changes.
+        for publisher in [
+            parlar.objectWillChange.eraseToAnyPublisher(), conversation.objectWillChange.eraseToAnyPublisher(),
+            activity.objectWillChange.eraseToAnyPublisher(), sessions.objectWillChange.eraseToAnyPublisher(),
+            emotion.objectWillChange.eraseToAnyPublisher(), settings.objectWillChange.eraseToAnyPublisher(),
+            permissions.objectWillChange.eraseToAnyPublisher(), git.objectWillChange.eraseToAnyPublisher(),
+            managed.objectWillChange.eraseToAnyPublisher(), engine.objectWillChange.eraseToAnyPublisher(),
+        ] {
+            publisher.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+        }
+        parlar.events.sink { [weak self] event in self?.receive(event) }.store(in: &bag)
+        // Timing and instant answers use every event with its arrival time.
+        parlar.timedEvents.sink { [weak self] pair in self?.hear(pair.0, at: pair.1) }.store(in: &bag)
+        activity.timeline.sink { [weak self] event in
+            #if NOVA_FAULTS
+            if Faults.on(.claudeDisconnect) { return }
+            #endif
+            switch event {
+            case let .voiceDelivered(_, at):
+                self?.turns.delivered(at: at ?? Date())
+                self?.events.delivered(at: at ?? Date())
+                #if NOVA_FAULTS
+                if Faults.on(.duplicateDelivery) { self?.events.delivered(at: at ?? Date()) }
+                #endif
+            case let .said(_, at):
+                self?.turns.said(at: at ?? Date())
+                self?.events.replied(at: at ?? Date())
+            default: break
+            }
+        }.store(in: &bag)
+        turns.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+        memory.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+        managed.onSessionStarted = { [weak self] id in self?.managedSessionStarted(id) }
+        managed.onRunEnded = { [weak self] end in self?.managedRunEnded(end) }
+        // Verified task events: work started in the task's session moves it to running; passing
+        // tests offer "Mark done" with the result as proof. Nothing is marked done on its own.
+        activity.$milestones.compactMap(\.last).removeDuplicates().sink { [weak self] m in self?.taskEvent(m) }.store(in: &bag)
+        // Notices worth a look: anything parlard flags, and parlard stopping or coming back.
+        parlar.$notice.compactMap { $0 }.removeDuplicates().sink { [weak self] text in self?.show(toast: text) }.store(in: &bag)
+        parlar.$phase.removeDuplicates().sink { [weak self] p in self?.noticePhase(p) }.store(in: &bag)
+        // Keep or drop the saved conversation as the setting changes.
+        settings.$keepHistory.removeDuplicates().filter { _ in !isReadOnly }.sink { [weak conversation] keep in
+            conversation?.storeURL = keep ? ConversationStore.defaultStoreURL : nil
+        }.store(in: &bag)
+        // The polled state counts too, for a conversation already on when Nova starts.
+        parlar.$phase.removeDuplicates().sink { [weak self] p in p.isLive ? self?.startMeter() : self?.stopMeter() }.store(in: &bag)
+        // Follow the session that has voice focus.
+        parlar.$sessions.sink { [weak self] list in
+            guard let self, self.settings.followFocusedSession else { return }
+            self.activity.track(session: list.first(where: \.focused)?.session)
+        }.store(in: &bag)
+        // Changes follow the session's folder, and refresh a second after a tool that can change
+        // files finishes (the mod refreshed after Edit, Write, NotebookEdit and Bash).
+        activity.$cwd.removeDuplicates().sink { [weak self] cwd in self?.git.follow(cwd) }.store(in: &bag)
+        activity.$tools
+            .map { tools in tools.filter { Self.fileTools.contains($0.name) && $0.status != .running }.map(\.id) }
+            .removeDuplicates()
+            .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] _ in Task { await self?.git.refresh() } }
+            .store(in: &bag)
+        // Auto-start: once parlard first answers, start talking to the focused session.
+        parlar.$sessions.sink { [weak self] list in
+            guard let self, !self.isReadOnly, !self.didAutoStart, self.settings.autoStartVoice, !list.isEmpty else { return }
+            self.didAutoStart = true
+            if !self.parlar.active { self.toggleVoice() }
+        }.store(in: &bag)
+        // A newly failed tool opens the details once, unless the person just closed them.
+        activity.$tools.map { tools in tools.filter { $0.status == .failed }.count }.removeDuplicates().dropFirst().sink { [weak self] count in
+            guard let self else { return }
+            let new = max(0, count - self.seenFailures)
+            self.seenFailures = count
+            guard self.settings.autoExpandOnFailure, !self.settings.miniMode else { return }
+            let closedAgo = self.lastUserClosed.map { Date().timeIntervalSince($0) }
+            if PanelRules.shouldExpand(isExpanded: self.isExpanded, newFailures: new, secondsSinceUserClosed: closedAgo) {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { self.isExpanded = true }
+                self.noteInteraction()
+            }
+        }.store(in: &bag)
+        // Repair a live conversation that has no focused session, as soon as the list changes.
+        parlar.$sessions.sink { [weak self] _ in self?.refocusIfNeeded() }.store(in: &bag)
+        // And the moment a conversation comes back (idle reload, parlard restart): that is when the real drops
+        // happened, before the session list changed or the 10 s tick came round (NovaBench SPE-023).
+        parlar.$phase.removeDuplicates().filter(\.isLive).sink { [weak self] _ in self?.refocusIfNeeded() }.store(in: &bag)
+        // A slow tick for the rest: fold the details away after a quiet spell, retry a refocus.
+        housekeeper = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.housekeep() }
+        }
+    }
+
+    /// Marks that the person (or a tool) just used the panel, so it will not fold away yet.
+    public func noteInteraction() { lastInteraction = Date() }
+
+    /// Opens or closes the details for the person. Closing it by hand pauses automatic opening for a while.
+    /// In the mini pill there is no room for details, so opening them switches to the full pill
+    /// first (the click used to set a state the mini pill never showed, so it did nothing).
+    public func toggleDetails() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            if settings.miniMode {
+                settings.miniMode = false
+                isExpanded = true
+            } else {
+                isExpanded.toggle()
+            }
+        }
+        if !isExpanded { lastUserClosed = Date() }
+        noteInteraction()
+    }
+
+    /// Switches between the full pill and the shorter one-line pill. Going mini folds the details away.
+    public func toggleMini() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            settings.miniMode.toggle()
+            if settings.miniMode { isExpanded = false }
+        }
+    }
+
+    func housekeep(now: Date = Date()) {
+        refocusIfNeeded(now)
+        guard settings.autoCollapse else { return }
+        let lastTool = activity.tools.last?.at ?? .distantPast
+        let idle = now.timeIntervalSince(max(lastInteraction, lastTool))
+        let busy = activity.tools.contains { $0.status == .running }
+        if PanelRules.shouldCollapse(isExpanded: isExpanded, secondsIdle: idle, isHovering: isHoveringPill, isBusy: busy) {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { isExpanded = false }
+        }
+    }
+
+    /// parlard drops what it hears when no session holds voice focus. If a conversation is on and nobody
+    /// has focus, give it back to the session that had it (or the only one attached). Never steals focus.
+    func refocusIfNeeded(_ now: Date = Date()) {
+        let list = parlar.sessions
+        let focusedID = list.first(where: \.focused)?.session
+        if let focusedID { rememberedFocus = focusedID }
+        guard settings.autoRefocus, !isReadOnly else { return }
+        guard let id = FocusRules.sessionToFocus(
+            ids: list.compactMap(\.session), focusedID: focusedID, remembered: rememberedFocus,
+            isLive: parlar.phase.isLive, secondsSinceAttempt: lastFocusAttempt.map { now.timeIntervalSince($0) }
+        ) else { return }
+        lastFocusAttempt = now
+        // Logged so a real repair can be confirmed later: log show --predicate 'subsystem == "dev.nova.app"'
+        NovaLog.voice.notice("voice focus was lost during a conversation; restoring it to \(id, privacy: .public)")
+        Task {
+            await parlar.focus(id)
+            await parlar.refreshState()
+            show(toast: "Voice focus restored.", for: 3)
+        }
+    }
+
+    /// Every parlar event with its arrival time: the turn tracer, and an instant answer when you
+    /// ask how the work is going (Claude still gets your words; Nova just answers first).
+    func hear(_ event: ParlarEvent, at: Date) {
+        turns.ingest(event, at: at)
+        guard case let .caption(c) = event, c.who == "user", !c.partial else { return }
+        let id = events.captured(text: c.text, at: at)
+        #if NOVA_FAULTS
+        if Faults.on(.restart) { exit(75) }
+        #endif
+        guard !c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if Intent.of(c.text) == .statusQuestion { answerStatus() }
+        checkDelivered(c.text, id: id)
+        considerNewSession(c.text)
+    }
+
+    /// New work spoken while the current session is busy gets a session of its own, tracked in your task
+    /// list. Strict on purpose (see `NewWorkRule`): starting a session is real work. parlar still hands
+    /// your words to the focused session, which Nova cannot stop; the new session is the one tracked here.
+    func considerNewSession(_ text: String, now: Date = Date()) {
+        guard !isReadOnly else { return }
+        let folder = parlar.focusedSession.map { URL(fileURLWithPath: $0.cwd) }
+        autoOpens.removeAll { now.timeIntervalSince($0) > 3600 }
+        let decision = NewWorkRule.decide(
+            text: text, enabled: settings.autoNewSession && managed.claudeBinary != nil, focusedIsBusy: activity.isWorking,
+            managedRunning: managed.isRunning, hasFolder: folder != nil,
+            secondsSinceLast: autoOpens.last.map { now.timeIntervalSince($0) }, opensThisHour: autoOpens.count)
+        guard case let .open(title, request) = decision, let folder else { return }
+        autoOpens.append(now)
+        managedTask = (title, nil)
+        NovaLog.voice.notice("opening a new session for new work")
+        managed.startNew(in: folder, prompt: request)
+        let said = "Opened a new session for: \(title)"
+        conversation.addNova(said)
+        show(toast: said, for: 6)
+    }
+
+    func managedSessionStarted(_ sessionID: String) {
+        guard !isReadOnly, let work = managedTask else { return }
+        Task {
+            if let id = work.id {
+                await memory.track(id, state: "running")
+            } else if let id = await memory.addTask(title: work.title, project: managed.folder?.lastPathComponent ?? "", session: sessionID) {
+                managedTask?.id = id
+                await memory.track(id, state: "running")
+            }
+        }
+    }
+
+    /// Every state change goes to pm.py. Finished work is "needs checking" with Claude's own words as the
+    /// note, never "done": done needs your click and proof.
+    func managedRunEnded(_ end: ManagedSession.RunEnd) {
+        guard !isReadOnly, let work = managedTask else { return }
+        let state: String, blocker: String
+        var evidence = ""
+        if !end.denials.isEmpty {
+            (state, blocker) = ("blocked", "waiting for your approval of \(end.denials.count) call\(end.denials.count == 1 ? "" : "s") in Nova")
+        } else if end.status == 0 {
+            let said = end.lastText.map { StatusAnswer.firstSentence($0) } ?? ""
+            (state, blocker) = ("needs_verification", "")
+            evidence = "Claude session \(end.sessionID?.prefix(8) ?? "?") finished" + (said.isEmpty ? "." : ": \(said)")
+            conversation.addNova("The new session finished “\(work.title)”." + (said.isEmpty ? "" : " \(said)"))
+        } else if end.status == 15 {
+            (state, blocker) = ("cancelled", "")
+        } else {
+            (state, blocker) = ("failed", "Claude Code exited with code \(end.status)")
+            conversation.addNova("The new session for “\(work.title)” stopped with an error.")
+        }
+        if state != "blocked" { managedTask = nil }
+        let project = managed.folder?.lastPathComponent ?? ""
+        Task {
+            var id = work.id
+            if id == nil { id = await memory.addTask(title: work.title, project: project, session: end.sessionID) } // never started
+            if let id { await memory.track(id, state: state, blocker: blocker, evidence: evidence) }
+        }
+    }
+
+    /// parlard drops what it hears when no session has voice focus, and says nothing. Check the real state
+    /// right after a finished turn. If nobody was listening, send the words again to the session that had focus
+    /// a moment ago, or keep them on screen with a Resend button (see `DropRecovery`). Never silent, never twice.
+    func checkDelivered(_ text: String, id: String? = nil) {
+        Task {
+            let known = await parlar.refreshState()
+            if let id { events.routed(id, session: parlar.focusedSession?.session, known: known) }
+            let key = id ?? text
+            let action = DropRecovery.decide(
+                stateKnown: known, focusedID: parlar.focusedSession?.session, attached: parlar.sessions.compactMap(\.session),
+                lastFocused: parlar.lastFocusedSession, secondsSinceFocusSeen: parlar.lastFocusSeenAt.map { Date().timeIntervalSince($0) },
+                alreadyHandled: handledDrops.contains(key), autoResend: settings.autoRefocus && !isReadOnly)
+            guard action != .none else { return }
+            handledDrops.append(key)   // before any await, so a second check can not act on the same words
+            if handledDrops.count > 200 { handledDrops.removeFirst(handledDrops.count - 200) }
+            // parlard writes the drop line as it releases the words; give it a moment, then require it.
+            var confirmed = false
+            if case .resend = action {
+                for _ in 0..<3 where !confirmed {
+                    confirmed = DropRecovery.confirmedDropped(logTail: DropRecovery.logTail(), text: text)
+                    if !confirmed { try? await Task.sleep(nanoseconds: 150_000_000) }
+                }
+            }
+            guard case let .resend(target) = action, confirmed else {
+                droppedID = id
+                droppedSpeech = text
+                NovaLog.voice.notice("an utterance was released with no session in focus")
+                return
+            }
+            NovaLog.voice.notice("an utterance was released with no session in focus; sending it once to \(target, privacy: .public), which had focus a moment ago")
+            await parlar.focus(target)
+            let ok = await parlar.send(text: text)
+            if ok {
+                if let id { events.resent(id, session: target) }
+                show(toast: "Voice focus was lost for a moment, so Nova sent your words again: “\(text.prefix(50))”", for: 6)
+            } else {
+                droppedID = id   // could not send: the person decides, with the words on screen
+                droppedSpeech = text
+            }
+        }
+    }
+
+    /// Puts focus back and sends your exact words once. Duplicate-safe: the offer is cleared first.
+    public func resendDropped() {
+        guard let text = droppedSpeech else { return }
+        droppedSpeech = nil
+        Task {
+            let target = parlar.lastFocusedSession ?? (parlar.sessions.count == 1 ? parlar.sessions[0].session : nil)
+            guard let target else { show(toast: "Pick a session in Session ▾ first, then say it again.", for: 6); return }
+            await parlar.focus(target)
+            let ok = await parlar.send(text: text)
+            if ok, let id = droppedID { events.resent(id, session: target) }
+            droppedID = nil
+            show(toast: ok ? "Sent again: “\(text.prefix(50))”" : "Could not resend. Say it again, please.", for: 5)
+        }
+    }
+
+    public func dismissDropped() { droppedSpeech = nil }
+
+    public func checkVoiceHealth() {
+        Task { voiceHealth = await VoiceHealth.run() }
+    }
+
+    func taskEvent(_ m: Milestone) {
+        guard !isReadOnly, let task = memory.task(forSession: parlar.focusedSession?.session ?? activity.sessionID) else { return }
+        switch m.kind {
+        case .started, .delivered, .testsStarted, .editing:
+            Task { await memory.markRunning(task) }
+        case .testsPassed:
+            let time = DateFormatter.localizedString(from: m.at, dateStyle: .none, timeStyle: .short)
+            completionOffer = (task, "\(m.text) (Claude session \(activity.sessionID?.prefix(8) ?? "?"), \(time))")
+        case .testsFailed, .failed:
+            if completionOffer?.task.id == task.id { completionOffer = nil } // proof no longer holds
+        default:
+            break
+        }
+    }
+
+    public func acceptCompletion() {
+        guard let offer = completionOffer else { return }
+        completionOffer = nil
+        Task { await memory.complete(offer.task, evidence: offer.evidence) }
+    }
+
+    public func dismissCompletion() { completionOffer = nil }
+
+    public func answerStatus() {
+        let plan = activity.plan
+        let step = activity.currentStep
+        let number = step.flatMap { s in plan.firstIndex(where: { $0.id == s.id }).map { $0 + 1 } }
+        var answer = StatusAnswer.compose(isWorking: activity.isWorking, currentStep: step?.content, stepNumber: number,
+                                          stepCount: plan.count, latest: activity.latestMilestone, lastReply: activity.lastReply)
+        // The task on record for this session, from your personal memory.
+        if let task = memory.task(forSession: parlar.focusedSession?.session) {
+            answer += " On your list: \(task.title) (\(task.stateLabel))."
+        }
+        conversation.addNova(answer)
+        show(toast: answer, for: 8)
+    }
+
+    func receive(_ event: ParlarEvent) {
+        conversation.apply(event)
+        if case let .levels(user, agent) = event {
+            latestLevel = parlar.phase == .speaking ? agent : max(user, agent)
+            if parlar.phase.isLive, latestLevel >= Self.noiseGate { startMeter() } // wake a sleeping meter
+        } else if case let .phase(p, _, _) = event {
+            p.isLive ? startMeter() : stopMeter()
+        }
+    }
+
+    /// The meter ticks at 15 Hz while a conversation is on and stops otherwise, so it costs
+    /// nothing at rest. Each tick the newest level enters on the right and the matrix scrolls
+    /// left like a waveform; with no new level it decays instead of freezing.
+    func startMeter() {
+        guard meterTimer == nil else { return }
+        // The timer fires on the main run loop; no Task is created per tick.
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickMeter() }
+        }
+    }
+
+    func stopMeter() {
+        meterTimer?.invalidate()
+        meterTimer = nil
+        latestLevel = 0
+        shownLevel = 0
+        if meter.levels.contains(where: { $0 != 0 }) { meter.set(Array(repeating: 0, count: DotMatrix.columns)) }
+    }
+
+    /// Levels are rounded to the steps the dots can show, so tiny changes do not redraw anything.
+    /// Below this the sound is the room, not a voice; the dots stay still.
+    static let noiseGate = 0.08
+    static func quantise(_ level: Double) -> Double { level < noiseGate ? 0 : (level * 20).rounded() / 20 }
+
+    func tickMeter() {
+        // Rise at once, fall over about a third of a second.
+        shownLevel = max(latestLevel, shownLevel * 0.72)
+        latestLevel = 0
+        let next = Array((meter.levels + [Self.quantise(shownLevel)]).suffix(DotMatrix.columns))
+        if next != meter.levels { meter.set(next) } // publish only what the dots would actually change
+        // All quiet: the meter sleeps until the next sound wakes it (see receive).
+        if shownLevel < Self.noiseGate && next.allSatisfy({ $0 == 0 }) {
+            meterTimer?.invalidate()
+            meterTimer = nil
+        }
+    }
+
+    /// Claude's voice level for the face's mouth, from the meter (already rounded).
+    public var voiceLevel: Double { parlar.phase == .speaking ? (levels.last ?? 0) : 0 }
+
+    /// Corner drag: out (left and down, away from the menu bar corner the pill is pinned to)
+    /// grows, in shrinks. 300 points of travel is one whole size step of 1.0.
+    public func resizeDragChanged(mouse: CGPoint) {
+        if resizeStart == nil { resizeStart = (settings.companionScale, mouse) }
+        guard let start = resizeStart else { return }
+        let travel = ((start.point.x - mouse.x) + (start.point.y - mouse.y)) / 2
+        settings.setScale(start.scale + travel / 300)
+    }
+
+    public func resizeDragEnded() { resizeStart = nil }
+
+    /// Asks the app to show the approval dialog for the managed session's refused calls.
+    public var reviewApprovals: () -> Void = {}
+    public func managedNeedsReview() { reviewApprovals() }
+
+    public func show(toast text: String, for seconds: Double = 6) {
+        toastWork?.cancel()
+        toast = text
+        let work = DispatchWorkItem { [weak self] in self?.toast = nil }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    func noticePhase(_ p: VoicePhase) {
+        if p == .unavailable, wasLive { show(toast: "Voice stopped: parlard is not running. Nova will reconnect when it is back.") }
+        if p != .unavailable, wasUnavailable, wasLive { show(toast: "Voice is back.") }
+        if p.isLive {
+            voiceStoppedAt = nil
+            voiceStoppedByUser = false
+        } else if p == .stopped, wasLive {
+            voiceStoppedAt = Date()
+            DispatchQueue.main.asyncAfter(deadline: .now() + VoiceKeepAlive.settle + 0.3) { [weak self] in self?.keepVoiceAlive() }
+        }
+        if p.isLive { wasLive = true } else if p == .stopped { wasLive = false }
+        wasUnavailable = p == .unavailable
+    }
+
+    /// A conversation that stopped by itself is turned back on, once it has stayed stopped for a moment. Never
+    /// after you pressed Stop in Nova, and never more than `VoiceKeepAlive.giveUpAfter` times in ten minutes.
+    func keepVoiceAlive(now: Date = Date()) {
+        guard !isReadOnly else { return }
+        voiceRestarts.removeAll { now.timeIntervalSince($0) > VoiceKeepAlive.window }
+        let target = parlar.focusedSession?.session ?? parlar.lastFocusedSession
+        guard VoiceKeepAlive.shouldRestart(
+            enabled: settings.keepVoiceOn, phase: parlar.phase, stoppedForSeconds: voiceStoppedAt.map { now.timeIntervalSince($0) },
+            stoppedByUser: voiceStoppedByUser, hasSession: target != nil,
+            secondsSinceRestart: voiceRestarts.last.map { now.timeIntervalSince($0) }, restartsInWindow: voiceRestarts.count
+        ), let target else {
+            if settings.keepVoiceOn, !voiceStoppedByUser, voiceRestarts.count >= VoiceKeepAlive.giveUpAfter, voiceStoppedAt != nil, !gaveUpRestarting {
+                gaveUpRestarting = true
+                show(toast: "Voice keeps stopping by itself, so Nova will stop turning it back on for a while. Press the mic to restart it.", for: 8)
+            }
+            return
+        }
+        gaveUpRestarting = false
+        voiceRestarts.append(now)
+        NovaLog.voice.notice("voice stopped by itself; turning it back on")
+        Task {
+            await parlar.turnOn(session: target)
+            await parlar.refreshState()
+            show(toast: "Voice stopped by itself, so Nova turned it back on.", for: 5)
+        }
+    }
+
+    public func refreshDevices() {
+        Task { devices = await parlar.devices() }
+    }
+
+    public func use(input device: AudioDevice) {
+        Task {
+            await parlar.useInput(device)
+            devices = await parlar.devices()
+            show(toast: "Microphone: \(device.name)", for: 3)
+        }
+    }
+
+    public func use(output device: AudioDevice) {
+        Task {
+            await parlar.useOutput(device)
+            devices = await parlar.devices()
+            show(toast: "Speaker: \(device.name)", for: 3)
+        }
+    }
+
+    static let fileTools: Set<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit", "Bash"]
+
+    /// The skills pane's pet: asleep with no plan, busy while a step runs, happy when all are done.
+    public var pet: (face: String, label: String) {
+        let plan = activity.plan
+        if plan.isEmpty { return ("(-_-) zzz", "Resting") }
+        let done = plan.filter { $0.status == .completed }.count
+        if done == plan.count { return ("(=^o^=)", "All steps done") }
+        let current = activity.currentStep.map { ": \($0.content)" } ?? ""
+        return ("(=^.^=)", "Step \(done + 1) of \(plan.count)\(current)")
+    }
+
+    // MARK: - What the pill says
+
+    public var isFnReady: Bool { settings.holdFnToTalk && permissions.isAccessibilityTrusted }
+
+    public var prompt: Prompt {
+        Prompt.for(phase: parlar.phase, micMuted: parlar.micMuted, isFnReady: isFnReady)
+    }
+
+    public var headline: String {
+        // A caption is shown while the conversation is on, or for two minutes after it was said;
+        // an old line from an earlier conversation would only confuse.
+        if let partial = conversation.partial { return partial }
+        if let last = conversation.lines.last, parlar.phase.isLive || Date().timeIntervalSince(last.at) < 120 { return last.text }
+        if let notice = parlar.notice, parlar.phase == .unavailable { return notice }
+        // What Claude is doing, as the latest milestone, while it is fresh.
+        if let m = activity.latestMilestone, Date().timeIntervalSince(m.at) < 90 { return m.text }
+        if let step = activity.currentStep { return step.content }
+        if let project = activity.project { return "Following \(project)" }
+        return "Nova is ready."
+    }
+
+    // MARK: - Actions
+
+    public func toggleVoice() {
+        Task {
+            if parlar.active { voiceStoppedByUser = true; await parlar.turnOff() } else { await parlar.turnOn(session: parlar.focusedSession?.session) }
+            await parlar.refreshState()
+        }
+    }
+
+    public func toggleMute() {
+        Task {
+            if parlar.micMuted { await parlar.unmute() } else { await parlar.mute() }
+            await parlar.refreshState()
+        }
+    }
+
+    public func toggleQuiet() {
+        Task {
+            await parlar.setQuiet(!parlar.voiceOff)
+            await parlar.refreshState()
+        }
+    }
+
+    public func send(_ text: String) {
+        Task {
+            let ok = await parlar.send(text: text)
+            status = ok ? "Sent to \(sessions.focused?.project ?? "the focused session")." : "Not sent: no session is listening."
+        }
+    }
+
+    public func focus(_ session: SessionManager.Session) {
+        Task { await sessions.focus(session) }
+    }
+}
+
+/// The pill's first line. `fn` is drawn bold, as in the design.
+public struct Prompt: Equatable, Sendable {
+    public var lead: String
+    public var key: String?
+    public var tail: String
+
+    public var plain: String { lead + (key ?? "") + tail }
+
+    public static func `for`(phase: VoicePhase, micMuted: Bool, isFnReady: Bool) -> Prompt {
+        switch phase {
+        case .unavailable: return Prompt(lead: "Voice is not running", tail: "")
+        case .connecting: return Prompt(lead: "Connecting…", tail: "")
+        case .listening: return Prompt(lead: "Listening…", tail: "")
+        case .working: return Prompt(lead: "Thinking…", tail: "")
+        case .speaking: return Prompt(lead: "Speaking", tail: "")
+        case .interrupting: return Prompt(lead: "Go ahead…", tail: "")
+        case .stopped, .ready:
+            if phase == .ready && !micMuted { return Prompt(lead: "Listening…", tail: "") }
+            return isFnReady ? Prompt(lead: "Hold ", key: "fn", tail: " to talk") : Prompt(lead: "", key: "▶", tail: " to talk")
+        }
+    }
+}
+
+/// The dot-matrix level meter: 3 rows × 9 columns. A column lights from the middle row out as
+/// its level rises; unlit dots stay faintly visible, as in the design.
+public enum DotMatrix {
+    public static let rows = 3
+    public static let columns = 9
+
+    /// Brightness 0…1 for each dot, rows top to bottom.
+    public static func brightness(levels: [Double]) -> [[Double]] {
+        let cols = Array((Array(repeating: 0.0, count: columns) + levels).suffix(columns))
+        return (0..<rows).map { row in
+            cols.map { level in
+                // A square-root curve so soft speech still lights the middle row, then the
+                // top and bottom rows as it gets louder. Lit dots brighten with the level.
+                let loud = level.squareRoot()
+                let threshold = row == 1 ? 0.12 : 0.5
+                return loud >= threshold ? min(1, 0.45 + loud * 0.6) : 0.16
+            }
+        }
+    }
+}
+
+/// The speech doctor's findings (`~/.claude/voice-engine/speechdoctor.py --json`): read-only, from
+/// parlard's log, ids and counts only.
+public struct VoiceHealth: Equatable, Sendable {
+    public var heard = 0
+    public var delivered = 0
+    public var dropped: [Int] = []
+    public var events: [String: Int] = [:]
+    public var advice: [String] = []
+    public var error: String?
+
+    public static let script = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/voice-engine/speechdoctor.py")
+
+    static func run() async -> VoiceHealth {
+        guard FileManager.default.fileExists(atPath: script.path) else { return VoiceHealth(error: "The speech doctor is not installed.") }
+        let r = await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/python3"), [script.path, "--json"], timeout: 20)
+        guard r.ok else { return VoiceHealth(error: "The speech doctor did not run.") }
+        return parse(Data(r.out.utf8)) ?? VoiceHealth(error: "The speech doctor's report could not be read.")
+    }
+
+    public static func parse(_ data: Data) -> VoiceHealth? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var h = VoiceHealth()
+        h.heard = o["heard"] as? Int ?? 0
+        h.delivered = o["delivered"] as? Int ?? 0
+        h.dropped = o["dropped_no_focus"] as? [Int] ?? []
+        h.events = o["events"] as? [String: Int] ?? [:]
+        h.advice = o["advice"] as? [String] ?? []
+        return h
+    }
+}
+
+/// The dots' state, kept apart from the companion so that only the dots redraw.
+@MainActor
+public final class LevelMeter: ObservableObject {
+    @Published public private(set) var levels: [Double] = Array(repeating: 0, count: DotMatrix.columns)
+    func set(_ next: [Double]) { if next != levels { levels = next } }
+}
+

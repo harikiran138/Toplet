@@ -1,0 +1,403 @@
+import Foundation
+@testable import NovaActivityMonitor
+@testable import NovaClaudeConnector
+@testable import NovaCompanionUI
+@testable import NovaConversation
+@testable import NovaCore
+@testable import NovaEmotion
+@testable import NovaPermissions
+@testable import NovaSessionManager
+@testable import NovaSettings
+@testable import NovaVoice
+
+/// Checks for the 2026-10-31 diagnosis findings ported into Nova: lost final output, accidental
+/// approval, push-to-talk ordering, reconnect backoff, git locks and credential files, read-only probes.
+@MainActor
+struct SafetyTests {
+    func run() {
+        approvalDialogDeniesByDefault()
+        backoffGrowsWhileAConnectionKeepsFailing()
+        gitCallsTakeNoOptionalLocksAndSkipCredentialFiles()
+        autoOpenedSessionNeverInheritsFolderTrust()
+    }
+
+    static func makeModel(readOnly: Bool, parlar: ParlarClient, autoStart: Bool = false) -> CompanionModel {
+        let settings = NovaSettings(defaults: scratchDefaults())
+        settings.autoStartVoice = autoStart
+        return CompanionModel(
+            isReadOnly: readOnly,
+            parlar: parlar, conversation: ConversationStore(), activity: ActivityMonitor(locate: { _ in nil }),
+            sessions: SessionManager(parlar: parlar), emotion: EmotionMonitor(path: URL(fileURLWithPath: "/nonexistent")),
+            settings: settings, permissions: PermissionCenter(), git: GitChangesMonitor(), managed: ManagedSession(),
+            engine: EngineMonitor(folder: URL(fileURLWithPath: "/nonexistent")), turns: TurnTracer(),
+            memory: PersonalMemory(script: URL(fileURLWithPath: "/nonexistent/pm.py"))
+        )
+    }
+
+    func approvalDialogDeniesByDefault() {
+        check(ApprovalDialogSpec.buttons[ApprovalDialogSpec.defaultIndex] == "Don't Allow") // Return must never allow
+        check(ApprovalDialogSpec.buttons[ApprovalDialogSpec.allowIndex].hasPrefix("Allow"))
+        check(ApprovalDialogSpec.defaultIndex != ApprovalDialogSpec.allowIndex)
+        check(ApprovalDialogSpec.allowEnabledAfter >= 1)
+    }
+
+    func backoffGrowsWhileAConnectionKeepsFailing() {
+        var b = Backoff()
+        // A daemon that sends one line and dies is not healthy: the wait must keep growing.
+        let waits = (0..<6).map { _ in b.next(afterConnectionLasted: 0.3) }
+        check(waits == [1, 2, 4, 8, 10, 10])
+        check(b.next(afterConnectionLasted: 60) == 1) // a connection that lasted resets it
+        check(b.next(afterConnectionLasted: 0.2) == 2)
+    }
+
+    func gitCallsTakeNoOptionalLocksAndSkipCredentialFiles() {
+        check(GitChangesMonitor.hardenedPrefix.first == "--no-optional-locks")
+        check(GitChangesMonitor.basePrefix.contains("--no-optional-locks"))
+        check(GitChangesMonitor.hardenedPrefix.contains("core.hooksPath=/dev/null"))
+        let excluded = GitChangesMonitor.secretExcludes.joined(separator: " ")
+        for name in [".npmrc", "credentials*", "*.p12", ".aws/**", "service-account*.json", ".env", ".env.*", "*.pem"] { check(excluded.contains("**/" + name)) }
+        check(GitChangesMonitor.secretExcludes.allSatisfy { $0.hasPrefix(":(exclude,glob)**/") })
+    }
+
+    /// Voice can open a session by itself (NewWork); it must start with the folder's settings and MCP servers
+    /// off, in the same folder and in a new one.
+    func autoOpenedSessionNeverInheritsFolderTrust() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nova-trust-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let managed = ManagedSession()
+        managed.use(folder: folder)
+        managed.setTrust(true)
+        check(managed.trustFolderConfig)
+        managed.prepareNew(in: folder)
+        check(!managed.trustFolderConfig)
+        managed.setTrust(true)
+        managed.prepareNew(in: folder.deletingLastPathComponent())
+        check(!managed.trustFolderConfig)
+    }
+}
+
+final class CallLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func add(_ s: String) { lock.lock(); items.append(s); lock.unlock() }
+    var calls: [String] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
+@MainActor
+struct SafetyAsyncTests {
+    func run() async {
+        await finalLineIsNeverLost()
+        await exitIsReportedEvenIfAGrandchildHoldsThePipe()
+        await pushToTalkAlwaysEndsInTheLatestState()
+        await readOnlyModelNeverActs()
+        await voiceComesBackOnlyWhenItStoppedByItself()
+    }
+
+    /// The model end to end: a live conversation that stops by itself is turned back on; one you stopped is not.
+    func voiceComesBackOnlyWhenItStoppedByItself() async {
+        func report(_ phase: VoicePhase, active: Bool) -> VoiceStateReport {
+            VoiceStateReport(phase: phase, active: active, micMuted: false, voiceOff: false,
+                             sessions: [VoiceSession(session: "s1", harness: "claude", cwd: "/x", focused: true)])
+        }
+        // Stops by itself: Nova talks again.
+        let parlar = ParlarClient()
+        let log = CallLog()
+        parlar.ctlOverride = { args, _ in log.add(args.joined(separator: " ")); return (true, "") }
+        let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
+        parlar.apply(report(.listening, active: true))
+        parlar.apply(report(.stopped, active: false))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        model.keepVoiceAlive(now: Date().addingTimeInterval(3))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(log.calls.contains("talk --session s1")) // turned back on, for the session that had focus
+        // A second stop right away is left alone (cool-down); the restarts are capped as well.
+        parlar.apply(report(.listening, active: true))
+        parlar.apply(report(.stopped, active: false))
+        let before = log.calls.count
+        model.keepVoiceAlive(now: Date().addingTimeInterval(8))
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        check(log.calls.count == before)
+
+        // You press Stop in Nova: it stays stopped.
+        let quiet = ParlarClient()
+        let quietLog = CallLog()
+        quiet.ctlOverride = { args, _ in quietLog.add(args.joined(separator: " ")); return (true, "") }
+        let stopper = SafetyTests.makeModel(readOnly: false, parlar: quiet)
+        quiet.apply(report(.listening, active: true))
+        stopper.toggleVoice() // active, so this stops it
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        quiet.apply(report(.stopped, active: false))
+        stopper.keepVoiceAlive(now: Date().addingTimeInterval(3))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(quietLog.calls.contains("off") && !quietLog.calls.contains { $0.hasPrefix("talk") })
+
+        // Probe and snapshot runs never touch the microphone.
+        let probe = ParlarClient()
+        let probeLog = CallLog()
+        probe.ctlOverride = { args, _ in probeLog.add(args.joined(separator: " ")); return (true, "") }
+        let readOnly = SafetyTests.makeModel(readOnly: true, parlar: probe)
+        probe.apply(report(.listening, active: true))
+        probe.apply(report(.stopped, active: false))
+        readOnly.keepVoiceAlive(now: Date().addingTimeInterval(3))
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        check(probeLog.calls.isEmpty)
+    }
+
+    /// The old readability/termination handler pair lost the last line in 1 to 3 % of runs.
+    func finalLineIsNeverLost() async {
+        var lost = 0
+        for _ in 0..<300 {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", "echo started; echo FINAL; exit 3"]
+            let out = Pipe()
+            p.standardOutput = out
+            do { try p.run() } catch { check(false); return }
+            var text = ""
+            var status: Int32?
+            for await event in PipeStream.events(of: p, pipe: out) {
+                switch event {
+                case let .data(d): text += String(decoding: d, as: UTF8.self)
+                case let .exited(code): status = code
+                }
+            }
+            if !text.contains("FINAL") || status != 3 { lost += 1 }
+        }
+        check(lost == 0)
+    }
+
+    func exitIsReportedEvenIfAGrandchildHoldsThePipe() async {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "echo hi; (sleep 5 &) ; exit 0"] // a background child inherits stdout
+        let out = Pipe()
+        p.standardOutput = out
+        do { try p.run() } catch { check(false); return }
+        let began = Date()
+        var status: Int32?
+        for await event in PipeStream.events(of: p, pipe: out, grace: 0.4) { if case let .exited(c) = event { status = c } }
+        check(status == 0)
+        check(Date().timeIntervalSince(began) < 3) // did not wait for the 5 s grandchild
+    }
+
+    /// The case that left the microphone open: press and release quickly while `unmute` is slow.
+    func pushToTalkAlwaysEndsInTheLatestState() async {
+        let parlar = ParlarClient()
+        parlar.apply(VoiceStateReport(phase: .listening, active: true, micMuted: true, voiceOff: false, sessions: []))
+        let log = CallLog()
+        parlar.ctlOverride = { args, _ in
+            let name = args.first ?? ""
+            try? await Task.sleep(nanoseconds: name == "unmute" ? 150_000_000 : 5_000_000)
+            log.add(name)
+            return (true, "")
+        }
+        parlar.pushToTalk(true)
+        parlar.pushToTalk(false)
+        for _ in 0..<150 where parlar.isPushToTalkBusy { try? await Task.sleep(nanoseconds: 20_000_000) }
+        check(!parlar.isPushToTalkBusy)
+        check(log.calls.filter { $0 == "mute" || $0 == "unmute" }.last == "mute")
+        // A held key that is pressed again while busy still ends open.
+        parlar.pushToTalk(true)
+        parlar.pushToTalk(false)
+        parlar.pushToTalk(true)
+        for _ in 0..<150 where parlar.isPushToTalkBusy { try? await Task.sleep(nanoseconds: 20_000_000) }
+        check(log.calls.filter { $0 == "mute" || $0 == "unmute" }.last == "unmute")
+    }
+
+    /// Probe and snapshot runs watch the live system; they must not start voice or move focus.
+    func readOnlyModelNeverActs() async {
+        func lostFocus(_ parlar: ParlarClient) {
+            parlar.apply(VoiceStateReport(phase: .listening, active: false, micMuted: false, voiceOff: false,
+                                          sessions: [VoiceSession(session: "a", harness: "claude", cwd: "/x", focused: false)]))
+        }
+        let quiet = ParlarClient()
+        let quietLog = CallLog()
+        quiet.ctlOverride = { args, _ in quietLog.add(args.joined(separator: " ")); return (true, "") }
+        let probe = SafetyTests.makeModel(readOnly: true, parlar: quiet, autoStart: true)
+        lostFocus(quiet)
+        probe.refocusIfNeeded(Date())
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(quietLog.calls.isEmpty) // no focus, no auto-start, nothing sent to parlard
+
+        let live = ParlarClient()
+        let liveLog = CallLog()
+        live.ctlOverride = { args, _ in liveLog.add(args.joined(separator: " ")); return (true, "") }
+        let normal = SafetyTests.makeModel(readOnly: false, parlar: live)
+        lostFocus(live)
+        normal.refocusIfNeeded(Date())
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(liveLog.calls.contains { $0.hasPrefix("focus") }) // the same state is repaired in the real app
+    }
+}
+
+/// The utterance event log NovaBench reads, and the fault switches' absence from normal builds.
+@MainActor
+struct EventLogTests {
+    func run() {
+        normalLifecycle()
+        droppedEmptyAndUnknownRouting()
+        duplicatesAndStaleTurns()
+        fileHasNoWordsAndIsPrivate()
+        detailsOpenFromTheMiniPill()
+        #if !NOVA_FAULTS
+        faultsAreNotInThisBuild()
+        #endif
+    }
+
+    func normalLifecycle() {
+        var t = UtteranceTracker(run: "r1")
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let c = t.captured(text: "fix the login test please", at: t0)
+        check(c.id == "n1" && c.lines.map(\.step) == [.captured])
+        check(c.lines[0].words == 5 && c.lines[0].intent != nil)
+        let r = t.routed(c.id, session: "s1", at: t0.addingTimeInterval(0.2))
+        check(r.count == 1 && r[0].session == "s1" && r[0].ms == 200)
+        let d = t.delivered(at: t0.addingTimeInterval(3))
+        check(d.first?.step == .delivered && d.first?.ms == 3000 && d.first?.session == "s1")
+        let a = t.replied(at: t0.addingTimeInterval(5))
+        check(a.map(\.step) == [.replied, .outcome] && a.last?.outcome == .replied)
+        check(t.openCount == 0)
+        let seqs = (c.lines + r + d + a).map(\.seq)
+        check(seqs == [1, 2, 3, 4, 5]) // no gaps
+    }
+
+    func droppedEmptyAndUnknownRouting() {
+        var t = UtteranceTracker(run: "r1")
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let empty = t.captured(text: "   ", at: t0)
+        check(empty.lines.map(\.step) == [.captured, .outcome] && empty.lines.last?.outcome == .empty)
+        check(t.openCount == 0)
+        let lost = t.captured(text: "are you there", at: t0)
+        let r = t.routed(lost.id, session: nil, at: t0)
+        check(r.last?.outcome == .dropped && t.openCount == 0)
+        // Resend puts it back in line, and its delivery is then counted.
+        _ = t.resent(lost.id, session: "s1", at: t0.addingTimeInterval(10))
+        check(t.delivered(at: t0.addingTimeInterval(11)).first?.id == lost.id)
+        // Nova could not read focus: no session, no drop, still waiting.
+        var u = UtteranceTracker(run: "r2")
+        let x = u.captured(text: "run the tests", at: t0)
+        let ux = u.routed(x.id, session: "s9", known: false, at: t0)
+        check(ux.count == 1 && ux[0].session == nil && ux[0].outcome == nil && u.openCount == 1)
+    }
+
+    func duplicatesAndStaleTurns() {
+        var t = UtteranceTracker(run: "r1")
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let c = t.captured(text: "check the build", at: t0)
+        _ = t.routed(c.id, session: "s1", at: t0)
+        check(t.delivered(at: t0.addingTimeInterval(1)).count == 1)
+        check(t.delivered(at: t0.addingTimeInterval(1)).isEmpty) // a duplicate delivery is not counted twice
+        let s = t.captured(text: "and then deploy", at: t0)
+        check(t.expire(now: t0.addingTimeInterval(100)).isEmpty)
+        let gone = t.expire(now: t0.addingTimeInterval(UtteranceTracker.giveUpAfter + 1))
+        check(Set(gone.map(\.id)) == [c.id, s.id] && gone.allSatisfy { $0.outcome == .stale })
+    }
+
+    /// Clicking the words in the mini pill used to do nothing visible: details never show there.
+    func detailsOpenFromTheMiniPill() {
+        let model = SafetyTests.makeModel(readOnly: false, parlar: ParlarClient())
+        model.settings.miniMode = true
+        model.toggleDetails()
+        check(!model.settings.miniMode && model.isExpanded) // full pill, details showing
+        model.toggleDetails()
+        check(!model.isExpanded && !model.settings.miniMode) // closing keeps the full pill
+    }
+
+    func fileHasNoWordsAndIsPrivate() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nova-events-\(UUID().uuidString)/events.jsonl")
+        let log = UtteranceLog(storeURL: url)
+        let id = log.captured(text: "my secret password is swordfish")
+        log.routed(id, session: "s1")
+        let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        check(text.split(separator: "\n").count == 2)
+        check(!text.contains("swordfish") && !text.contains("password"))
+        for key in ["\"run\"", "\"id\"", "\"seq\"", "\"step\"", "\"at\"", "\"v\""] { check(text.contains(key)) }
+        let mode = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int
+        check(mode == 0o600)
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    func faultsAreNotInThisBuild() {
+        check(!Faults.isCompiledIn)
+        check(Fault.allCases.allSatisfy { !Faults.on($0) })
+        check(Faults.parse("empty-final, router-failure,nonsense") == [.emptyFinal, .routerFailure])
+        check(Fault.allCases.count == 8)
+    }
+}
+
+#if NOVA_FAULTS
+/// Run only in the fault build (`scripts/build-faults.sh`): each switch really changes what Nova sees.
+@MainActor
+struct FaultTests {
+    func line(_ json: String) -> Data { Data((json + "\n").utf8) }
+    let final = #"{"ui":"caption","who":"user","text":"run the tests now","partial":false}"#
+    let focused = #"{"kind":"state","phase":"listening","active":true,"mic_muted":false,"voice_off":false,"sessions":[{"session":"s1","harness":"claude","cwd":"/x","focused":true,"pending":0,"waiting":false}]}"#
+
+    func setup(_ faults: Set<Fault>) -> (ParlarClient, CompanionModel) {
+        Faults.active = faults
+        let parlar = ParlarClient()
+        let state = focused
+        parlar.ctlOverride = { args, _ in args.first == "state" ? (true, state) : (true, "") }
+        return (parlar, SafetyTests.makeModel(readOnly: false, parlar: parlar))
+    }
+
+    func run() async {
+        check(Faults.isCompiledIn)
+        var events = 0
+
+        var (parlar, model) = setup([.droppedFrames])
+        let sink = parlar.timedEvents.sink { _ in events += 1 }
+        for _ in 0..<4 { parlar.consume(line(#"{"ui":"levels","user":0.3,"agent":0}"#)) }
+        check(events == 2) // every second event lost
+        sink.cancel()
+
+        (parlar, model) = setup([.emptyFinal])
+        parlar.consume(line(final))
+        check(model.events.written.map(\.step) == [.captured, .outcome])
+        check(model.events.written.last?.outcome == .empty)
+
+        (parlar, model) = setup([])
+        parlar.consume(line(final))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(model.events.written.last?.step == .routed && model.events.written.last?.session == "s1") // control: no fault
+
+        (parlar, model) = setup([.routerFailure])
+        let refreshed = await parlar.refreshState()
+        check(!refreshed)
+        parlar.consume(line(final))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let routed = model.events.written.last
+        check(routed?.step == .routed && routed?.session == nil && routed?.outcome == nil)
+        check(model.droppedSpeech == nil) // an unknown focus is not reported as lost speech
+
+        (parlar, model) = setup([.claudeDisconnect])
+        parlar.consume(line(final))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        model.activity.timeline.send(.voiceDelivered(text: "run the tests now", at: Date()))
+        check(!model.events.written.contains { $0.step == .delivered })
+
+        (parlar, model) = setup([.duplicateDelivery])
+        parlar.consume(line(final))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        model.activity.timeline.send(.voiceDelivered(text: "run the tests now", at: Date()))
+        check(model.events.written.filter { $0.step == .delivered }.count == 1) // the duplicate is not counted
+
+        (parlar, model) = setup([.queueOverflow])
+        events = 0
+        let flood = parlar.timedEvents.sink { _ in events += 1 }
+        let began = Date()
+        parlar.consume(line(final))
+        check(events == 2001)
+        check(Date().timeIntervalSince(began) < 2) // Nova keeps up
+        flood.cancel()
+
+        (parlar, model) = setup([.submissionTimeout])
+        let sent = await parlar.send(text: "hello")
+        check(!sent)
+
+        Faults.active = []
+        _ = model
+    }
+}
+#endif

@@ -10,6 +10,7 @@ Never modifies Toplet/ or any other tracked file. Steps:
   5. vendor patched copies of Defaults/KeyboardShortcuts/SkyLightWindow/SwiftTerm
      at their exact pinned revisions (from the SwiftPM cache if present, else
      from GitHub) -> .work/vendor/
+  5b. NovaKit/ (Nova's modules, a local package) -> .work/vendor/NovaKit/, without build products
   6. assets/resources/strings        -> .work/resources/  (tools/make_resources.py)
   7. Package.swift                   -> .work/Package.swift (+ Package.resolved)
 
@@ -204,6 +205,16 @@ def vendor():
     return stats_all
 
 
+def copy_novakit():
+    # Nova's modules stay their own Swift package (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md): Toplet/ compiles into
+    # one module, where Nova's ProcessRunner and transcript types would clash with the agents layer. Copied rather than
+    # referenced in place so `swift build` here never writes build products into NovaKit/.
+    src = os.path.join(REPO, 'NovaKit')
+    dst = os.path.join(WORK, 'vendor', 'NovaKit')
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns('.build', '.swiftpm'))
+    log('vendor NovaKit            from %s' % src)
+
+
 def write_package():
     sdk = sdk_path()
     with open(os.path.join(HERE, 'package', 'Package.swift.in'), encoding='utf-8') as f:
@@ -242,6 +253,7 @@ def main():
     rewrite_asset_symbols(atoll)
     log('Atoll sources transformed: %s' % stats)
     vendor()
+    copy_novakit()
     write_package()
     # Resources / assets step (optional until implemented)
     rp = os.path.join(HERE, 'tools', 'make_resources.py')

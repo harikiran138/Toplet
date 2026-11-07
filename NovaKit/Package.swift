@@ -1,0 +1,53 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+// NovaKit: Nova's modules as libraries, so Toplet runs Nova itself instead of talking to a separate Nova.app.
+// Copied from the Nova repo at 9432a12 (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md, step 1); the menu bar app
+// (NovaApp) was left behind. Each module has one job. They stay separate Swift modules because Toplet compiles
+// all of Toplet/ into one module, where Nova's ProcessRunner and transcript types would clash with the agents layer.
+// Language mode 5 keeps the AppKit/Process code free of Sendable noise; shared state lives on the main actor.
+let package = Package(
+    name: "NovaKit",
+    platforms: [.macOS(.v14)],
+    products: [
+        .library(name: "NovaCore", targets: ["NovaCore"]),
+        .library(name: "NovaSettings", targets: ["NovaSettings"]),
+        .library(name: "NovaPermissions", targets: ["NovaPermissions"]),
+        .library(name: "NovaVoice", targets: ["NovaVoice"]),
+        .library(name: "NovaEmotion", targets: ["NovaEmotion"]),
+        .library(name: "NovaConversation", targets: ["NovaConversation"]),
+        .library(name: "NovaClaudeConnector", targets: ["NovaClaudeConnector"]),
+        .library(name: "NovaSessionManager", targets: ["NovaSessionManager"]),
+        .library(name: "NovaActivityMonitor", targets: ["NovaActivityMonitor"]),
+        .library(name: "NovaCompanionUI", targets: ["NovaCompanionUI"]),
+    ],
+    targets: [
+        .target(name: "NovaCore"),
+        .target(name: "NovaSettings", dependencies: ["NovaCore"]),
+        .target(name: "NovaPermissions", dependencies: ["NovaCore"]),
+        .target(name: "NovaVoice", dependencies: ["NovaCore"]),
+        .target(name: "NovaEmotion", dependencies: ["NovaCore"]),
+        .target(name: "NovaConversation", dependencies: ["NovaCore"]),
+        .target(name: "NovaClaudeConnector", dependencies: ["NovaCore"]),
+        .target(name: "NovaSessionManager", dependencies: ["NovaCore", "NovaVoice", "NovaClaudeConnector"]),
+        .target(name: "NovaActivityMonitor", dependencies: ["NovaCore", "NovaClaudeConnector"]),
+        .target(
+            name: "NovaCompanionUI",
+            dependencies: [
+                "NovaCore", "NovaVoice", "NovaEmotion", "NovaConversation", "NovaSessionManager",
+                "NovaActivityMonitor", "NovaSettings", "NovaPermissions",
+            ]
+        ),
+        // Run with `swift run NovaSelfTest` (see the file's header for why it is not a test target).
+        .executableTarget(
+            name: "NovaSelfTest",
+            dependencies: [
+                "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions",
+            ],
+            path: "Tests/NovaSelfTest",
+            exclude: ["Fixtures"] // read from the source folder at run time
+        ),
+    ],
+    swiftLanguageModes: [.v5]
+)

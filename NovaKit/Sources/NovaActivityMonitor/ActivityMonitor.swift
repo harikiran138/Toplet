@@ -1,0 +1,159 @@
+import Combine
+import Foundation
+import NovaClaudeConnector
+import NovaCore
+
+/// Real task awareness for one Claude Code session, built from its transcript: the project and
+/// branch, the plan and its progress, recent tool calls with their outcome, and errors.
+/// Nothing here is guessed; a value is shown only once the transcript has said it.
+@MainActor
+public final class ActivityMonitor: ObservableObject {
+    public struct ToolActivity: Identifiable, Equatable, Sendable {
+        public enum Status: Sendable { case running, ok, failed }
+        public let id: String
+        public let name: String
+        public let summary: String
+        public var status: Status
+        public let at: Date
+    }
+
+    @Published public private(set) var sessionID: String?
+    @Published public private(set) var title: String?
+    @Published public private(set) var cwd: String?
+    @Published public private(set) var branch: String?
+    @Published public private(set) var plan: [PlanStep] = []
+    @Published public private(set) var tools: [ToolActivity] = []
+    @Published public private(set) var errorCount = 0
+    @Published public private(set) var lastReply: String?
+    @Published public private(set) var isTranscriptFound = false
+    /// Skills the session used, newest last (the nova mod's skills pane).
+    @Published public private(set) var skills: [SkillUse] = []
+    /// The task-first routing switch (`~/.claude/task-first-workflow.state`); missing counts as on.
+    @Published public private(set) var taskFirstRouting = "on"
+
+    /// Recent milestones, newest last (the "Progress" list and the pill's live line).
+    @Published public private(set) var milestones: [Milestone] = []
+    /// Live transcript moments for the turn tracer: prompts, voice deliveries, say calls, turn ends.
+    public let timeline = PassthroughSubject<TranscriptEvent, Never>()
+    private var tracker = MilestoneTracker()
+    /// True while reading the history already in the transcript: state catches up silently.
+    private var isCatchingUp = false
+    public var isWorking: Bool { tracker.isWorking }
+    public var latestMilestone: Milestone? { milestones.last }
+
+    public static let toolLimit = 40
+    public static let skillLimit = 100
+
+    public struct SkillUse: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public var isDone: Bool
+    }
+
+    let routingFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/task-first-workflow.state")
+
+    private var tailer: TranscriptTailer?
+    private var timer: Timer?
+    private let locate: (String) -> URL?
+
+    public init(locate: @escaping (String) -> URL? = { TranscriptLocator.find(session: $0) }) {
+        self.locate = locate
+    }
+
+    public var project: String? { cwd?.folderName }
+    public var completedSteps: Int { plan.filter { $0.status == .completed }.count }
+    public var currentStep: PlanStep? { plan.first { $0.status == .inProgress } }
+    public var progress: Double? { plan.isEmpty ? nil : Double(completedSteps) / Double(plan.count) }
+
+    /// Follows one session; nil stops following.
+    public func track(session: String?) {
+        guard session != sessionID else { return }
+        reset()
+        sessionID = session
+        guard let session else { return }
+        if let url = locate(session) {
+            tailer = TranscriptTailer(url: url)
+            isTranscriptFound = true
+            isCatchingUp = true // the first read is history: no milestones for it
+            poll()
+        }
+        // One read a second; a read with nothing new costs one stat and one seek.
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.poll() }
+        }
+    }
+
+    public func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func poll() {
+        readRouting()
+        if tailer == nil, let session = sessionID, let url = locate(session) {
+            tailer = TranscriptTailer(url: url)
+            isTranscriptFound = true
+        }
+        guard let tailer else { return }
+        let lines = tailer.readNewLines()
+        for line in lines {
+            for event in TranscriptParser.parse(line: line) { apply(event) }
+        }
+        isCatchingUp = false
+    }
+
+    public func apply(_ event: TranscriptEvent) {
+        if let milestone = tracker.feed(event), !isCatchingUp {
+            milestones.append(milestone)
+            if milestones.count > 30 { milestones.removeFirst(milestones.count - 30) }
+        }
+        switch event {
+        case .prompt, .voiceDelivered, .said, .turnEnded:
+            if !isCatchingUp { timeline.send(event) }
+        case .toolOutput:
+            break
+        case let .title(t):
+            title = t
+        case let .context(c, b):
+            if let c, c != cwd { cwd = c }
+            if let b, b != branch { branch = b }
+        case let .toolUse(id, name, summary):
+            tools.append(ToolActivity(id: id, name: name, summary: summary, status: .running, at: Date()))
+            if tools.count > Self.toolLimit { tools.removeFirst(tools.count - Self.toolLimit) }
+            if name == "Skill" {
+                skills.append(SkillUse(id: id, name: summary, isDone: false))
+                if skills.count > Self.skillLimit { skills.removeFirst(skills.count - Self.skillLimit) }
+            }
+        case let .toolResult(id, isError):
+            if let i = tools.lastIndex(where: { $0.id == id }) { tools[i].status = isError ? .failed : .ok }
+            if let i = skills.lastIndex(where: { $0.id == id }) { skills[i].isDone = true }
+            if isError { errorCount += 1 }
+        case let .plan(update):
+            plan = update.applied(to: plan)
+        case let .assistantText(text):
+            lastReply = String(text.prefix(400))
+        }
+    }
+
+    func readRouting() {
+        let text = (try? String(contentsOf: routingFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = text == "off" ? "off" : "on"
+        if value != taskFirstRouting { taskFirstRouting = value }
+    }
+
+    private func reset() {
+        stop()
+        skills = []
+        tailer = nil
+        tracker = MilestoneTracker()
+        milestones = []
+        isTranscriptFound = false
+        title = nil
+        cwd = nil
+        branch = nil
+        plan = []
+        tools = []
+        errorCount = 0
+        lastReply = nil
+    }
+}

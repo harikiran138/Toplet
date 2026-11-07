@@ -5,6 +5,7 @@
 #  2. local/tests/asset_lookup.swift: Image("name")/NSImage(named:) against the converted loose resources
 #     (needs `python3 local/prepare.py` to have produced local/.work/resources)
 #  3. the repo's own standalone tests: tests/*.py, tests/test_cursor_quota_payload.swift
+#  4. Nova's self-test (NovaKit/, its own package; build products go to $T, not NovaKit/.build)
 #     (tests/test_claude_keychain.* touch the Keychain and are NEVER run here).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
@@ -32,3 +33,5 @@ echo "== repo standalone swift test (YouTube links)"
 mkdir -p "$T/yt"; cp "$REPO/Toplet/models/YouTubeVideo.swift" "$T/yt/"; cp "$REPO/tests/test_youtube_video.swift" "$T/yt/main.swift"
 swiftc -swift-version 5 "$T/yt/YouTubeVideo.swift" "$T/yt/main.swift" -o "$T/ytlinks"
 "$T/ytlinks"
+echo "== NovaKit self-test"
+swift run --package-path "$REPO/NovaKit" --scratch-path "$T/novakit" NovaSelfTest 2>&1 | grep -v "warning\|^\[" | tail -3

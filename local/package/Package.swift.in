@@ -28,6 +28,8 @@ let package = Package(
         .package(path: "vendor/KeyboardShortcuts"),
         .package(path: "vendor/SkyLightWindow"),
         .package(path: "vendor/SwiftTerm"),
+        // Nova's modules, copied from NovaKit/ by prepare.py.
+        .package(path: "vendor/NovaKit"),
     ],
     targets: [
         .target(
@@ -52,6 +54,7 @@ let package = Package(
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
                 .product(name: "SwiftUIIntrospect", package: "swiftui-introspect"),
                 .product(name: "AtollExtensionKit", package: "AtollExtensionKit"),
+                .product(name: "NovaCompanionUI", package: "NovaKit"),
             ],
             path: "Sources/Atoll",
             swiftSettings: [
