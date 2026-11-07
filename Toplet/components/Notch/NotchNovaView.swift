@@ -47,7 +47,7 @@ struct NotchNovaView: View {
                 }
                 NovaMeterView(levels: frame.levels, accent: accent)
                     .frame(height: 16)
-                NovaPersonaRow(accent: accent)
+                NovaVoiceModeRow(accent: accent)
             }
             controls(frame, accent: accent)
         }
@@ -199,31 +199,98 @@ private struct NovaMeterView: View {
     }
 }
 
-/// Nova's voice personality, switchable while you talk: the same setting as the spoken "switch to butler mode".
-/// The current one is lit; it is re-read every few seconds, so a spoken switch shows here too.
-struct NovaPersonaRow: View {
+/// The voice controls you can use while you talk: the personality (the same setting as the spoken "switch to butler
+/// mode") and the wake word switch (listen only after "Hey Jarvis", or always listen). Both are re-read every few
+/// seconds while the tab is on screen, so a change made by voice or in Nova.app shows here too.
+struct NovaVoiceModeRow: View {
     @ObservedObject private var integration = NovaIntegration.shared
     let accent: Color
     private let refresh = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                NovaPersonaRow(accent: accent)
+                NovaWakeButton(accent: accent)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                NovaPersonaRow(accent: accent)
+                NovaWakeButton(accent: accent)
+            }
+        }
+        .onAppear(perform: refreshAll)
+        .onReceive(refresh) { _ in refreshAll() }
+    }
+
+    private func refreshAll() {
+        integration.refreshPersona()
+        integration.refreshWake()
+    }
+}
+
+/// Neutral, Concise, Butler, Coach; the current one is lit.
+struct NovaPersonaRow: View {
+    @ObservedObject private var integration = NovaIntegration.shared
+    let accent: Color
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(integration.personas, id: \.self) { preset in
                 let isOn = preset == integration.persona
                 Button { integration.setPersona(preset) } label: {
-                    Text(preset.capitalized)
-                        .font(.system(size: 10, weight: isOn ? .semibold : .regular))
-                        .foregroundStyle(isOn ? .white : .white.opacity(0.65))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(isOn ? accent.opacity(0.4) : Color.white.opacity(0.08)))
+                    NovaPill(text: preset.capitalized, isOn: isOn, accent: accent)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Voice personality \(preset)")
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
-        .onAppear { integration.refreshPersona() }
-        .onReceive(refresh) { _ in integration.refreshPersona() }
+    }
+}
+
+/// "Listening for Hey Jarvis" or "Always listening"; a tap switches. Hidden when parlard has no wake gate.
+struct NovaWakeButton: View {
+    @ObservedObject private var integration = NovaIntegration.shared
+    let accent: Color
+
+    var body: some View {
+        if let gate = integration.wakeGate {
+            Button { integration.setWakeGate(!gate) } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: gate ? "ear" : "ear.badge.waveform").font(.system(size: 9, weight: .semibold))
+                    Text(gate ? "Listening for \(integration.wakePhrase)" : "Always listening")
+                }
+                .modifier(NovaPillStyle(isOn: gate, accent: accent))
+            }
+            .buttonStyle(.plain)
+            .help(gate ? "Tap to listen all the time" : "Tap to listen only after \(integration.wakePhrase)")
+            .accessibilityLabel(gate ? "Wake word on, listening for \(integration.wakePhrase)" : "Wake word off, always listening")
+            .accessibilityHint("Switches the wake word")
+        }
+    }
+}
+
+struct NovaPill: View {
+    let text: String
+    let isOn: Bool
+    let accent: Color
+
+    var body: some View {
+        Text(text).modifier(NovaPillStyle(isOn: isOn, accent: accent))
+    }
+}
+
+struct NovaPillStyle: ViewModifier {
+    let isOn: Bool
+    let accent: Color
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 10, weight: isOn ? .semibold : .regular))
+            .foregroundStyle(isOn ? .white : .white.opacity(0.65))
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(isOn ? accent.opacity(0.4) : Color.white.opacity(0.08)))
     }
 }

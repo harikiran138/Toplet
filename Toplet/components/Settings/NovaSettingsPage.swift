@@ -73,6 +73,22 @@ struct NovaSettingsPage: View {
             }
 
             Section {
+                if let gate = integration.wakeGate {
+                    Toggle("Listen only after “\(integration.wakePhrase)”", isOn: Binding(get: { gate }, set: { integration.setWakeGate($0) }))
+                        .settingsHighlight(id: highlightID("Wake word"))
+                    Text(gate ? "Nova hears you only after you say “\(integration.wakePhrase)”." : "Always listening: everything you say goes to Claude.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("The running parlar has no wake word set up, so Nova always listens.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Wake word")
+            }
+
+            Section {
                 Toggle("Start talking when Nova starts", isOn: $settings.autoStartVoice)
                     .settingsHighlight(id: highlightID("Start talking when Nova starts"))
                 Toggle("Follow the session that has voice focus", isOn: $settings.followFocusedSession)
@@ -111,6 +127,7 @@ struct NovaSettingsPage: View {
         .onAppear {
             permissions.refresh()
             integration.refreshPersona()
+            integration.refreshWake()
         }
     }
 

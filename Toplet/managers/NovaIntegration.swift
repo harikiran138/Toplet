@@ -5,6 +5,7 @@ import NovaConversation
 import NovaHost
 import NovaPermissions
 import NovaSettings
+import NovaVoice
 import os.log
 
 // Glue between NovaKit (Nova's modules, see NovaKit/ and docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md) and Toplet.
@@ -69,6 +70,49 @@ final class NovaIntegration: ObservableObject {
     func refreshPersona() {
         let now = host.model.persona
         if now != persona { persona = now }
+    }
+
+    /// parlard's wake gate: true listens only after the wake phrase, false is always listening, nil when the running
+    /// parlar has no wake gate (stock parlar), and then the switch is hidden.
+    @Published private(set) var wakeGate: Bool?
+    @Published private(set) var wakePhrase = "Hey Jarvis"
+
+    /// Reads parlard's state without starting anything, for while Nova.app runs Nova: it has no watcher and no model,
+    /// so asking it never wakes the built-in Nova's listeners.
+    private lazy var wakeReader: ParlarClient = {
+        let settings = host.settings
+        return ParlarClient(pathOverride: { settings.parlarPath.isEmpty ? nil : settings.parlarPath })
+    }()
+
+    func refreshWake() {
+        if state == .running {
+            setWake(host.parlar.wakeGate, phrase: host.model.wakePhrase)
+            return
+        }
+        Task { @MainActor in
+            let answered = await wakeReader.refreshState()
+            setWake(answered ? wakeReader.wakeGate : nil, phrase: wakeReader.wakePhrase)
+        }
+    }
+
+    /// On: listen only after the wake phrase. Off: always listening. Through Nova's own helper while Nova runs inside
+    /// Toplet, else the same `ctl wake on|off` that helper sends.
+    func setWakeGate(_ on: Bool) {
+        wakeGate = on
+        if state == .running {
+            host.model.setWakeGate(on)
+        } else {
+            Task { @MainActor in await wakeReader.setWakeGate(on) }
+        }
+        NovaIntegrationLog.note("wake gate \(on ? "on" : "off")")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated { self?.refreshWake() }
+        }
+    }
+
+    private func setWake(_ gate: Bool?, phrase: String?) {
+        if wakeGate != gate { wakeGate = gate }
+        if let phrase, !phrase.isEmpty, phrase != wakePhrase { wakePhrase = phrase }
     }
 
     /// Sets the personality through Nova's own `setPersona`, exactly what the spoken command does. It works whether
