@@ -357,3 +357,18 @@ Notes for step 5 (from the Nova upgrade session, 2026-11-07):
 - A tap on the switch reaches parlard: Toplet logged `wake gate off` at 01:13:51 (only a tap logs that), and
   parlard reported `wake_gate: false` afterwards. The notch's controls cannot be pressed by automation (System Events
   clicks or the accessibility tree), so the user tapped. A later tap did not show in the log.
+
+### Step 5 done 2026-11-08 01:37 (user's yes: "Yes, retire it", "Install it now")
+
+- Toplet release build of c368ef6 installed; previous one backed up to
+  `~/Library/Application Support/Toplet-backups/Toplet-f560b07-20261108.app`.
+- Nova.app retired: login service booted out; `dev.nova.app.plist` and the app (`Nova-e48b299.app`) moved to
+  `~/Library/Application Support/Nova-backups/` (both kept, the app unregistered from Launch Services).
+- `enableBuiltInNova` on. Verified: Toplet logged `nova: start`, holds `nova.lock`, and `parlar ctl watch` runs as
+  Toplet's child. About 4 % CPU and 200 MB.
+- Nova's settings (`dev.nova.app`) and files in `~/Library/Application Support/Nova/` are untouched.
+- Undo: quit Toplet; `defaults write app.toplet.Toplet enableBuiltInNova -bool false`; move the backup app to
+  `~/Applications/Nova.app` and the plist to `~/Library/LaunchAgents/`; `launchctl bootstrap gui/$(id -u)
+  ~/Library/LaunchAgents/dev.nova.app.plist`; reopen Toplet.
+- Still open: NovaCLI (NovaBench uses Nova's command-line flags; they still work from the Nova repo build, not from
+  an installed app); pushing the branch.
