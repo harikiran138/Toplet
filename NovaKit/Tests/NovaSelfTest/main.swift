@@ -20,6 +20,13 @@ struct ParlarEventTests {
         check(ParlarEvent.decode(line: #"{"ui":"tool","ok":false,"name":"Bash"}"#) == .tool(ok: false, name: "Bash"))
         check(ParlarEvent.decode(line: #"{"ui":"wake","awake":true}"#) == .wake(awake: true))
         check(ParlarEvent.decode(line: #"{"ui":"wake","awake":false}"#) == .wake(awake: false))
+        check(ParlarEvent.decode(line: #"{"ui":"wake_gate","on":false,"phrase":"Hey Jarvis"}"#) == .wakeGate(on: false, phrase: "Hey Jarvis"))
+        do {
+            let r = try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[],"wake_gate":false,"wake_phrase":"Hey Jarvis"}"#.utf8))
+            check(r?.wakeGate == false && r?.wakePhrase == "Hey Jarvis" && r?.awake == nil)
+            let stock = try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[]}"#.utf8))
+            check(stock?.wakeGate == nil && stock?.wakePhrase == nil)
+        }
         check((try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[],"awake":false}"#.utf8)))?.awake == false)
         check((try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[]}"#.utf8)))?.awake == nil)
         check(ParlarEvent.decode(line: #"{"ui":"notice","text":"mic overloaded"}"#) == .notice("mic overloaded"))
@@ -1153,6 +1160,8 @@ Task { @MainActor in
     runAll()
     current = "SafetyTests.run"
     SafetyTests().run()
+    current = "SafetyTests.runAsync"
+    await SafetyTests().runAsync()
     current = "EventLogTests.run"
     EventLogTests().run()
     #if NOVA_FAULTS

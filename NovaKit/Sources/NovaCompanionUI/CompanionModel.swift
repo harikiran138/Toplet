@@ -654,7 +654,19 @@ public final class CompanionModel: ObservableObject {
 
     /// The phrase that wakes parlard: its first acoustic wake word model (`hey_jarvis.onnx` → "Hey Jarvis"),
     /// read from parlar's config, else "Hey Nova" (the spoken phrase the text gate accepts).
-    public lazy var wakePhrase: String = WakePhrase.from(config: (try? String(contentsOfFile: NSHomeDirectory() + "/.config/parlar/config.toml", encoding: .utf8)) ?? "")
+    public var wakePhrase: String {
+        parlar.wakePhrase ?? WakePhrase.from(config: (try? String(contentsOfFile: parlarConfigPath, encoding: .utf8)) ?? "")
+    }
+
+    /// Switch the wake word on (listen only after it) or off (always listening), as the menu and Toplet do.
+    public func setWakeGate(_ on: Bool) {
+        guard !isReadOnly else { return }
+        Task {
+            await parlar.setWakeGate(on)
+            await parlar.refreshState()
+            show(toast: on ? "Wake word on: say “\(wakePhrase)” first." : "Wake word off: always listening.", for: 4)
+        }
+    }
 
     public var prompt: Prompt {
         Prompt.for(phase: parlar.phase, micMuted: parlar.micMuted, isFnReady: isFnReady, awake: parlar.awake, wakePhrase: wakePhrase)

@@ -32,6 +32,7 @@ struct SafetyTests {
         voicePermissionTiersAndTaint()
         permissionShadowFollowsTheTurn()
         personaPickerSetsParlarsSetting()
+        wakeGateStateComesFromParlard()
     }
 
     /// The details Toplet shows under the notch render on their own, every tab, at a readable width.
@@ -77,6 +78,33 @@ struct SafetyTests {
         check(!host.isShowingDetails)
         check(host.frameJSON() == nil)
         other.release()
+    }
+
+    func runAsync() async {
+        await unstartedClientReadsAndSwitchesTheWakeGate()
+    }
+
+    /// Toplet reads and flips the wake gate with a ParlarClient it never starts (no watch, no model), while Nova.app
+    /// runs Nova. It must find parlar by itself, read wake_gate and wake_phrase, and send `ctl wake on|off`.
+    func unstartedClientReadsAndSwitchesTheWakeGate() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-wake-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir.appendingPathComponent("native"), withIntermediateDirectories: true)
+        let calls = dir.appendingPathComponent("calls.txt").path
+        let launcher = dir.appendingPathComponent("parlar").path, native = dir.appendingPathComponent("native/parlar").path
+        fm.createFile(atPath: launcher, contents: Data("#!/usr/bin/env node\n".utf8), attributes: [.posixPermissions: 0o755])
+        let state = #"{"kind":"state","phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[],"awake":false,"wake_gate":true,"wake_phrase":"Hey Jarvis"}"#
+        let script = "#!/bin/sh\necho \"$@\" >> '\(calls)'\nif [ \"$2\" = state ]; then echo '\(state)'; fi\n"
+        fm.createFile(atPath: native, contents: Data(script.utf8), attributes: [.posixPermissions: 0o755])
+        let reader = ParlarClient(pathOverride: { launcher })
+        check(reader.binary == nil) // never started
+        let answered = await reader.refreshState()
+        check(answered)
+        check(reader.wakeGate == true && reader.wakePhrase == "Hey Jarvis")
+        await reader.setWakeGate(false)
+        let log = (try? String(contentsOfFile: calls, encoding: .utf8)) ?? ""
+        check(log.contains("ctl state") && log.contains("ctl wake off"))
     }
 
     static func makeModel(readOnly: Bool, parlar: ParlarClient, autoStart: Bool = false) -> CompanionModel {
@@ -229,6 +257,20 @@ struct SafetyTests {
         let watcher = Self.makeModel(readOnly: true, parlar: ParlarClient(pathOverride: { "/nonexistent" }))
         watcher.parlarConfigPath = path
         check(!watcher.setPersona("concise") && watcher.persona == "coach")
+    }
+
+    /// The pill names parlard's own wake phrase; a switched-off gate is shown as off, and stock parlar shows nothing.
+    func wakeGateStateComesFromParlard() {
+        let parlar = ParlarClient(pathOverride: { "/nonexistent" })
+        let model = Self.makeModel(readOnly: true, parlar: parlar)
+        model.parlarConfigPath = "/nonexistent/config.toml"
+        check(parlar.wakeGate == nil && model.wakePhrase == "Hey Nova")
+        parlar.apply(VoiceStateReport(phase: .ready, active: true, micMuted: false, voiceOff: false, sessions: [], awake: false, wakeGate: true, wakePhrase: "Hey Jarvis"))
+        check(parlar.wakeGate == true && model.wakePhrase == "Hey Jarvis")
+        check(model.prompt.plain == "Say “Hey Jarvis”")
+        parlar.handle(.wakeGate(on: false, phrase: "Hey Jarvis"))
+        check(parlar.wakeGate == false && parlar.awake == nil)
+        check(model.prompt.plain == "Listening…") // always listening again
     }
 
     /// The built-in Nova and Nova.app share one lock file, so only one of them ever steers voice.

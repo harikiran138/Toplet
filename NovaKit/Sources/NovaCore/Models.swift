@@ -53,6 +53,10 @@ public struct VoiceStateReport: Codable, Equatable, Sendable {
     public var sessions: [VoiceSession]
     /// With parlard's wake gate on: whether it is awake ("Hey Nova" heard, not yet idle). nil without one.
     public var awake: Bool? = nil
+    /// The wake gate switched on (true) or off (false, always listening); nil when parlard has none.
+    public var wakeGate: Bool? = nil
+    /// The phrase that wakes it ("Hey Jarvis"), when parlard has a gate.
+    public var wakePhrase: String? = nil
 }
 
 public struct Caption: Equatable, Sendable {
@@ -72,6 +76,8 @@ public enum ParlarEvent: Equatable, Sendable {
     case caption(Caption)
     /// parlard's wake gate opened or closed.
     case wake(awake: Bool)
+    /// The wake gate was switched on or off (`parlar ctl wake on|off`).
+    case wakeGate(on: Bool, phrase: String)
     case unknown(String)
 
     private struct Raw: Decodable {
@@ -89,6 +95,8 @@ public enum ParlarEvent: Equatable, Sendable {
         var partial: Bool?
         var call: String?
         var awake: Bool?
+        var on: Bool?
+        var phrase: String?
     }
 
     /// Decodes one JSON line; nil for a line that is not JSON at all.
@@ -104,6 +112,7 @@ public enum ParlarEvent: Equatable, Sendable {
         case "caption":
             return .caption(Caption(who: raw.who ?? "agent", text: raw.text ?? "", session: raw.session, partial: raw.partial ?? false, call: raw.call))
         case "wake": return .wake(awake: raw.awake ?? false)
+        case "wake_gate": return .wakeGate(on: raw.on ?? true, phrase: raw.phrase ?? "")
         default: return .unknown(raw.ui)
         }
     }

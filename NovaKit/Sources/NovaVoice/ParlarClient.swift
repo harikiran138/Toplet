@@ -15,6 +15,10 @@ public final class ParlarClient: ObservableObject {
     @Published public private(set) var sessions: [VoiceSession] = []
     /// parlard's wake gate: nil when it has none, false while asleep (nothing heard is kept).
     @Published public private(set) var awake: Bool?
+    /// The wake gate switched on or off; nil on a parlard without one (stock parlar).
+    @Published public private(set) var wakeGate: Bool?
+    /// "Hey Jarvis", from parlard, when it has a gate.
+    @Published public private(set) var wakePhrase: String?
     /// Latest audio levels. Deliberately not published: they change 30 times a second, and
     /// publishing them redrew the whole companion each time. The meter reads them on its own tick.
     public private(set) var userLevel: Double = 0
@@ -104,6 +108,8 @@ public final class ParlarClient: ObservableObject {
     public func mute() async { await ctl(["mute"]) }
     public func unmute() async { await ctl(["unmute"]) }
     public func setQuiet(_ quiet: Bool) async { await ctl([quiet ? "voice-off" : "voice-on"]) }
+    /// Wake gate on (listen only after the wake phrase) or off (always listening), at run time.
+    public func setWakeGate(_ on: Bool) async { await ctl(["wake", on ? "on" : "off"]) }
     public func focus(_ session: String) async { await ctl(["focus", session]); await refreshState() }
 
     /// Delivers typed text to the focused session as if it had been spoken.
@@ -158,6 +164,8 @@ public final class ParlarClient: ObservableObject {
     @discardableResult
     public func ctl(_ args: [String], timeout: TimeInterval = 5) async -> (ok: Bool, out: String) {
         if let ctlOverride { return await ctlOverride(args, timeout) }
+        // A client that was never started (a reader that only asks parlard for its state) finds parlar here.
+        if binary == nil { binary = ParlarLocator.locate(override: pathOverride()) }
         guard let binary else { return (false, "") }
         let result = await ProcessRunner.run(binary, ["ctl"] + args, timeout: timeout)
         if !result.ok { NovaLog.voice.error("parlar ctl \(args.first ?? "", privacy: .public) failed: \(result.err, privacy: .public)") }
@@ -191,6 +199,8 @@ public final class ParlarClient: ObservableObject {
         if voiceOff != report.voiceOff { voiceOff = report.voiceOff }
         if sessions != report.sessions { sessions = report.sessions }
         if awake != report.awake { awake = report.awake }
+        if wakeGate != report.wakeGate { wakeGate = report.wakeGate }
+        if wakePhrase != report.wakePhrase { wakePhrase = report.wakePhrase }
         if let id = report.sessions.first(where: \.focused)?.session { lastFocusedSession = id; lastFocusSeenAt = Date() }
     }
 
@@ -291,6 +301,10 @@ public final class ParlarClient: ObservableObject {
             notice = text
         case let .wake(now):
             if awake != now { awake = now }
+        case let .wakeGate(on, phrase):
+            if wakeGate != on { wakeGate = on }
+            if !phrase.isEmpty, wakePhrase != phrase { wakePhrase = phrase }
+            if !on, awake != nil { awake = nil }
         default:
             break
         }
