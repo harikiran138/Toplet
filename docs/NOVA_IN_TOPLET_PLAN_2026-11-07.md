@@ -346,3 +346,13 @@ Notes for step 5 (from the Nova upgrade session, 2026-11-07):
 - parlard now runs the local wake-word fork: `ctl state` has `awake`, `ctl watch` sends `{"ui":"wake"}`, and no
   captions arrive while asleep. NovaKit's ParlarClient handles this; Toplet reads parlar only through it.
 - NovaKit is in step with Nova dcba2d4.
+
+### Installed 2026-11-08 01:13 (user's yes): release build of f560b07
+
+- Old app backed up to `~/Library/Application Support/Toplet-backups/Toplet-before-nova-switches-20261108.app`
+  (unregistered from Launch Services). Roll back: quit Toplet, move the backup to `~/Applications/Toplet.app`.
+- On screen in the notch's Nova tab (screenshot `docs/nova-notch-switches-2026-11-08.png`): the personality row
+  with Butler lit and the wake switch reading "Always listening". Both match parlard: `persona = "butler"` in
+  config.toml and `wake_gate: false`, `wake_phrase: "Hey Jarvis"` in `ctl state`.
+- Not verified on screen: a tap on the switch flipping parlard. The notch's controls are not reachable by
+  System Events clicks or the accessibility tree. The ctl path is covered by unstartedClientReadsAndSwitchesTheWakeGate.
