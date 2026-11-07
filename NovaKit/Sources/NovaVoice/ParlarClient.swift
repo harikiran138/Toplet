@@ -19,6 +19,10 @@ public final class ParlarClient: ObservableObject {
     @Published public private(set) var wakeGate: Bool?
     /// "Hey Jarvis", from parlard, when it has a gate.
     @Published public private(set) var wakePhrase: String?
+    /// Adaptive endpointing (nil when parlard does not learn pauses): the wait after a finished sentence, ms,
+    /// and how many pauses it was learned from.
+    @Published public private(set) var turnHoldMs: Int?
+    @Published public private(set) var pausesSeen: Int?
     /// Latest audio levels. Deliberately not published: they change 30 times a second, and
     /// publishing them redrew the whole companion each time. The meter reads them on its own tick.
     public private(set) var userLevel: Double = 0
@@ -110,6 +114,8 @@ public final class ParlarClient: ObservableObject {
     public func setQuiet(_ quiet: Bool) async { await ctl([quiet ? "voice-off" : "voice-on"]) }
     /// Wake gate on (listen only after the wake phrase) or off (always listening), at run time.
     public func setWakeGate(_ on: Bool) async { await ctl(["wake", on ? "on" : "off"]) }
+    /// Forget the learned pause length (adaptive endpointing starts over).
+    public func resetPauses() async { await ctl(["pauses", "reset"]) }
     public func focus(_ session: String) async { await ctl(["focus", session]); await refreshState() }
 
     /// Delivers typed text to the focused session as if it had been spoken.
@@ -201,6 +207,8 @@ public final class ParlarClient: ObservableObject {
         if awake != report.awake { awake = report.awake }
         if wakeGate != report.wakeGate { wakeGate = report.wakeGate }
         if wakePhrase != report.wakePhrase { wakePhrase = report.wakePhrase }
+        if turnHoldMs != report.turnHoldMs { turnHoldMs = report.turnHoldMs }
+        if pausesSeen != report.pausesSeen { pausesSeen = report.pausesSeen }
         if let id = report.sessions.first(where: \.focused)?.session { lastFocusedSession = id; lastFocusSeenAt = Date() }
     }
 

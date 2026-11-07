@@ -658,6 +658,23 @@ public final class CompanionModel: ObservableObject {
         parlar.wakePhrase ?? WakePhrase.from(config: (try? String(contentsOfFile: parlarConfigPath, encoding: .utf8)) ?? "")
     }
 
+    /// "0.8 s, learned from 12 pauses": what adaptive endpointing waits after you finish, or nil when it is off.
+    public var pauseLearning: String? {
+        guard let hold = parlar.turnHoldMs else { return nil }
+        let seconds = String(format: "%.1f s", Double(hold) / 1000)
+        let seen = parlar.pausesSeen ?? 0
+        return seen < 5 ? "\(seconds), still learning (\(seen) of 5 pauses)" : "\(seconds), learned from \(seen) pauses"
+    }
+
+    public func resetPauses() {
+        guard !isReadOnly else { return }
+        Task {
+            await parlar.resetPauses()
+            await parlar.refreshState()
+            show(toast: "Pause learning starts over.", for: 4)
+        }
+    }
+
     /// Switch the wake word on (listen only after it) or off (always listening), as the menu and Toplet do.
     public func setWakeGate(_ on: Bool) {
         guard !isReadOnly else { return }

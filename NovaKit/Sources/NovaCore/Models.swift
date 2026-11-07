@@ -57,6 +57,11 @@ public struct VoiceStateReport: Codable, Equatable, Sendable {
     public var wakeGate: Bool? = nil
     /// The phrase that wakes it ("Hey Jarvis"), when parlard has a gate.
     public var wakePhrase: String? = nil
+    /// With parlard's adaptive endpointing on: the learned usual pause, the wait after a finished
+    /// sentence now in use (ms), and how many pauses it learned from. nil when it is off.
+    public var learnedPauseMs: Int? = nil
+    public var turnHoldMs: Int? = nil
+    public var pausesSeen: Int? = nil
 }
 
 public struct Caption: Equatable, Sendable {

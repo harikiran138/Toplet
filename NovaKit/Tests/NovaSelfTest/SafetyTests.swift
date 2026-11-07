@@ -271,6 +271,11 @@ struct SafetyTests {
         parlar.handle(.wakeGate(on: false, phrase: "Hey Jarvis"))
         check(parlar.wakeGate == false && parlar.awake == nil)
         check(model.prompt.plain == "Listening…") // always listening again
+        check(model.pauseLearning == nil) // adaptive endpointing off
+        parlar.apply(VoiceStateReport(phase: .ready, active: true, micMuted: false, voiceOff: false, sessions: [], turnHoldMs: 900, pausesSeen: 2))
+        check(model.pauseLearning == "0.9 s, still learning (2 of 5 pauses)")
+        parlar.apply(VoiceStateReport(phase: .ready, active: true, micMuted: false, voiceOff: false, sessions: [], learnedPauseMs: 480, turnHoldMs: 770, pausesSeen: 12))
+        check(model.pauseLearning == "0.8 s, learned from 12 pauses")
     }
 
     /// The built-in Nova and Nova.app share one lock file, so only one of them ever steers voice.

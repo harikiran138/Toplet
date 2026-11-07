@@ -485,7 +485,9 @@ struct NowTab: View {
             if let offer = model.completionOffer { CompletionOffer(model: model, title: offer.task.title, evidence: offer.evidence) }
             if model.memory.isAvailable && (!model.memory.tasks.isEmpty) { TasksSection(memory: model.memory) }
             if !activity.milestones.isEmpty { ProgressSection(milestones: activity.milestones) }
-            if model.turns.summary.turns > 0 { TimingSection(summary: model.turns.summary) }
+            if model.turns.summary.turns > 0 || model.pauseLearning != nil {
+                TimingSection(summary: model.turns.summary, learned: model.pauseLearning)
+            }
             if let engine = model.engine.status { EngineSection(status: engine) }
             VoiceHealthSection(model: model)
             Text("Skills in use").font(.system(size: 12, weight: .semibold))
@@ -807,6 +809,8 @@ struct ProgressSection: View {
 /// How long each part of a spoken turn takes, measured on your own conversations.
 struct TimingSection: View {
     var summary: TurnSummary
+    /// Adaptive endpointing's wait after you finish ("0.8 s, learned from 12 pauses"), when it is on.
+    var learned: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -821,6 +825,13 @@ struct TimingSection: View {
             row("   running tools", summary.tools)
             row("   thinking", summary.model)
             row("Until you hear it", summary.firstAudio)
+            if let learned {
+                HStack {
+                    Text("Wait after you finish")
+                    Spacer()
+                    Text(learned).foregroundStyle(NovaTheme.text.opacity(0.7))
+                }
+            }
         }
         .font(.system(size: 11))
     }
