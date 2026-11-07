@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 @testable import NovaActivityMonitor
 @testable import NovaClaudeConnector
 @testable import NovaCompanionUI
@@ -24,6 +26,35 @@ struct SafetyTests {
         hostLockAllowsOneNovaAtATime()
         hostFrameHasEveryFieldTheNotchReads()
         approvalAnswersOnlyWhatWasShown()
+        detailsPanelDrawsWithoutThePill()
+        hostIgnoresCommandsWhileStopped()
+    }
+
+    /// The details Toplet shows under the notch render on their own, every tab, at a readable width.
+    func detailsPanelDrawsWithoutThePill() {
+        let model = Self.makeModel(readOnly: true, parlar: ParlarClient(pathOverride: { "/nonexistent" }))
+        for tab in CompanionModel.Tab.allCases {
+            model.tab = tab
+            let renderer = ImageRenderer(content: DetailsPanel(model: model, onOpenSettings: {}).environment(\.novaSnapshot, true))
+            guard let image = renderer.nsImage else { check(false); continue }
+            check(image.size.width >= 420 && image.size.height > 100)
+        }
+    }
+
+    /// A host that is not running (Nova.app has the lock) does nothing for the notch's buttons or the details.
+    func hostIgnoresCommandsWhileStopped() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nova-host-\(UUID().uuidString)/nova.lock")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let other = NovaLock(url: url)
+        check(other.acquire())
+        let host = NovaHost(defaults: scratchDefaults(), lock: NovaLock(url: url))
+        check(host.start() == .lockedByAnotherNova)
+        check(!host.isRunning)
+        host.perform("details")
+        host.toggleDetails()
+        check(!host.isShowingDetails)
+        check(host.frameJSON() == nil)
+        other.release()
     }
 
     static func makeModel(readOnly: Bool, parlar: ParlarClient, autoStart: Bool = false) -> CompanionModel {

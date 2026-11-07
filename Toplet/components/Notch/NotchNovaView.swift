@@ -86,11 +86,9 @@ struct NotchNovaView: View {
             }
             .disabled(!isTalking)
             .opacity(isTalking ? 1 : 0.4)
-            // The details live in Nova.app for now; Nova running inside Toplet gets them in a later step.
-            if !nova.isBuiltIn {
-                NovaControlButton(label: "Show details", icon: "arrow.up.right.square", accent: accent) {
-                    nova.send(.details)
-                }
+            // Opens Nova's details: from Nova.app, or under the notch when Nova runs inside Toplet (also ⌃⌥Space).
+            NovaControlButton(label: "Show details", icon: "arrow.up.right.square", accent: accent) {
+                nova.send(.details)
             }
         }
     }

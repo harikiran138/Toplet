@@ -11,6 +11,7 @@ import NovaPermissions
 import NovaSessionManager
 import NovaSettings
 import NovaVoice
+import SwiftUI
 
 /// Runs Nova inside another app (Toplet) instead of as its own menu bar app: it builds the modules once, holds
 /// Nova's one-at-a-time lock, answers the notch's buttons, shows the approval and folder-settings dialogs, and
@@ -38,8 +39,8 @@ public final class NovaHost {
     public let sessions: SessionManager
     public let model: CompanionModel
 
-    /// Called for the notch's "details" command; the host app decides what to open.
-    public var onShowDetails: () -> Void = {}
+    /// Called by the details' settings button; the host app opens its Nova settings.
+    public var onOpenSettings: () -> Void = {}
     public private(set) var isRunning = false
 
     private let lock: NovaLock
@@ -47,6 +48,10 @@ public final class NovaHost {
     private var fnMonitors: [Any] = []
     private var isFnDown = false
     private var isReviewing = false
+    private var detailsPanel: DetailsWindow?
+    private var hotKey: NovaHotKey?
+    private var isTabWatched = false
+    public var isShowingDetails: Bool { detailsPanel?.isVisible == true }
 
     public init(defaults: UserDefaults = UserDefaults(suiteName: NovaHost.settingsDomain) ?? .standard,
                 lock: NovaLock = NovaLock(url: NovaLock.defaultURL)) {
@@ -83,6 +88,10 @@ public final class NovaHost {
         }.store(in: &bag)
         settings.$holdFnToTalk.sink { [weak self] _ in DispatchQueue.main.async { self?.updateFnMonitor() } }.store(in: &bag)
         permissions.$isAccessibilityTrusted.sink { [weak self] _ in DispatchQueue.main.async { self?.updateFnMonitor() } }.store(in: &bag)
+        // ⌃⌥Space shows or hides the details, as in Nova.app. Safe to register: the lock means Nova.app is not running.
+        hotKey = NovaHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
+            MainActor.assumeIsolated { self?.toggleDetails() }
+        }
         setWatched(false)
         NovaLog.app.info("Nova started inside the host app")
         return .started
@@ -92,6 +101,9 @@ public final class NovaHost {
     public func stop() {
         guard isRunning else { return }
         isRunning = false
+        hotKey = nil
+        detailsPanel?.orderOut(nil)
+        detailsPanel = nil
         bag.removeAll()
         fnMonitors.forEach(NSEvent.removeMonitor)
         fnMonitors = []
@@ -107,8 +119,27 @@ public final class NovaHost {
 
     /// Each poll of parlard starts a process, so polling slows to 10 s while nobody is looking at Nova.
     public func setWatched(_ watched: Bool) {
+        isTabWatched = watched
+        updatePolling()
+    }
+
+    private func updatePolling() {
         guard isRunning else { return }
-        parlar.setPolling(visible: watched)
+        parlar.setPolling(visible: isTabWatched || isShowingDetails)
+    }
+
+    /// Shows the details (Now, Changes, Talk, Run) under the notch, or hides them.
+    public func toggleDetails() {
+        guard isRunning else { return }
+        if isShowingDetails {
+            detailsPanel?.orderOut(nil)
+        } else {
+            let panel = detailsPanel ?? DetailsWindow(content: DetailsPanel(model: model, onOpenSettings: { [weak self] in self?.onOpenSettings() }))
+            detailsPanel = panel
+            model.isExpanded = true
+            panel.showUnderMenuBar()
+        }
+        updatePolling()
     }
 
     /// The notch's buttons, by the same words the socket used: `voice`, `mute` or `details`.
@@ -117,7 +148,7 @@ public final class NovaHost {
         switch command {
         case "voice": model.toggleVoice()
         case "mute": model.toggleMute()
-        case "details": onShowDetails()
+        case "details": toggleDetails()
         default: break
         }
     }
@@ -302,5 +333,71 @@ public final class NovaLock {
         flock(descriptor, LOCK_UN)
         close(descriptor)
         descriptor = -1
+    }
+}
+
+/// A borderless panel under the notch that can take typing (the Talk tab's composer) without making the host
+/// app active. It sizes itself to the details.
+final class DetailsWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    init<Content: View>(content: Content) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 480, height: 400), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        let hosting = FirstClickHostingView(rootView: content)
+        hosting.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
+        contentView = hosting
+    }
+
+    func showUnderMenuBar() {
+        if let screen = NSScreen.main {
+            let visible = screen.visibleFrame
+            setFrameTopLeftPoint(NSPoint(x: visible.midX - frame.width / 2, y: visible.maxY - 2))
+        }
+        orderFrontRegardless()
+    }
+
+    override func cancelOperation(_ sender: Any?) { orderOut(nil) } // Escape closes it
+}
+
+/// Buttons in the details take the first click even though the panel is usually not key.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A system-wide shortcut through Carbon's hot keys, which need no Accessibility permission. Unregistered when
+/// released.
+final class NovaHotKey {
+    private var ref: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    nonisolated(unsafe) private static var actions: [UInt32: () -> Void] = [:]
+    private static let id = EventHotKeyID(signature: OSType(0x4E4F5641), id: 1) // "NOVA"
+
+    init(keyCode: UInt32, modifiers: UInt32, action: @escaping () -> Void) {
+        NovaHotKey.actions[Self.id.id] = action
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var hk = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &hk)
+            // Only Nova's own key: the host app may have hot keys of its own on the same event target.
+            guard hk.signature == NovaHotKey.id.signature else { return OSStatus(eventNotHandledErr) }
+            DispatchQueue.main.async { NovaHotKey.actions[hk.id]?() }
+            return noErr
+        }, 1, &spec, nil, &handler)
+        RegisterEventHotKey(keyCode, modifiers, Self.id, GetApplicationEventTarget(), 0, &ref)
+    }
+
+    deinit {
+        if let ref { UnregisterEventHotKey(ref) }
+        if let handler { RemoveEventHandler(handler) }
+        NovaHotKey.actions[Self.id.id] = nil
     }
 }

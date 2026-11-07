@@ -22,6 +22,11 @@ enum NovaIntegrationLog {
     }
 }
 
+extension Notification.Name {
+    /// Posted (object: nil) to make the Settings window select the "Nova" page.
+    static let topletOpenNovaSettings = Notification.Name("app.toplet.openNovaSettings")
+}
+
 @MainActor
 final class NovaIntegration: ObservableObject {
     static let shared = NovaIntegration()
@@ -37,7 +42,14 @@ final class NovaIntegration: ObservableObject {
     @Published private(set) var state: State = .off
 
     /// Built once and reused: building it starts nothing, `start()` does.
-    private lazy var host = NovaHost()
+    private lazy var host: NovaHost = {
+        let host = NovaHost()
+        host.onOpenSettings = {
+            SettingsWindowController.shared.showWindow()
+            NotificationCenter.default.post(name: .topletOpenNovaSettings, object: nil)
+        }
+        return host
+    }()
     private var configured = false
     private var cancellables = Set<AnyCancellable>()
     private var retry: Timer?

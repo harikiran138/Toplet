@@ -697,6 +697,10 @@ struct SettingsView: View {
             searchText = ""
             selectedTab = .aiAgents
         }
+        .onReceive(NotificationCenter.default.publisher(for: .topletOpenNovaSettings)) { _ in
+            searchText = ""
+            selectedTab = .nova
+        }
         .onChange(of: searchText) { _, newValue in
             let matches = tabsMatchingSearch(newValue)
             guard let firstMatch = matches.first else { return }
