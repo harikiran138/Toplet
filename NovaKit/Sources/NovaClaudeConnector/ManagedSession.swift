@@ -69,7 +69,7 @@ public final class ManagedSession: ObservableObject {
     @Published public private(set) var sessionID: String?
     @Published public private(set) var isRunning = false
     @Published public private(set) var lines: [Line] = []
-    @Published public private(set) var pending: [Denial] = []
+    @Published public internal(set) var pending: [Denial] = []
     @Published public private(set) var totalCost: Double = 0
     @Published public private(set) var claudeBinary: URL?
     /// The chosen folder's own Claude configuration, if it has any.
@@ -166,6 +166,22 @@ public final class ManagedSession: ObservableObject {
 
     /// Allows the pending calls that can be allowed narrowly, and asks Claude to continue.
     /// Calls with no safe rule are not allowed; Claude is told to find another way.
+    /// Allows the calls only if they are still exactly the ones the dialog showed. The list can change while a
+    /// dialog is open (a voice-opened session ends with its own requests); then nothing is allowed and the
+    /// caller shows the new list. Returns whether the shown calls were allowed.
+    @discardableResult
+    public func approvePending(shown: [Denial]) -> Bool {
+        guard !shown.isEmpty, pending == shown else { return false }
+        approvePending()
+        return true
+    }
+
+    /// Refuses the shown calls; a list that changed meanwhile stays pending for its own dialog.
+    public func denyPending(shown: [Denial]) {
+        guard pending == shown else { return }
+        denyPending()
+    }
+
     public func approvePending() {
         let all = pending
         guard !all.isEmpty else { return }

@@ -23,6 +23,7 @@ struct SafetyTests {
         hardLinkedFilesAreNeverAllowed()
         hostLockAllowsOneNovaAtATime()
         hostFrameHasEveryFieldTheNotchReads()
+        approvalAnswersOnlyWhatWasShown()
     }
 
     static func makeModel(readOnly: Bool, parlar: ParlarClient, autoStart: Bool = false) -> CompanionModel {
@@ -78,6 +79,21 @@ struct SafetyTests {
         managed.setTrust(true)
         managed.prepareNew(in: folder.deletingLastPathComponent())
         check(!managed.trustFolderConfig)
+    }
+
+    /// Allow answers only the calls the dialog showed: if the list changed while it was open, nothing is allowed.
+    func approvalAnswersOnlyWhatWasShown() {
+        let managed = ManagedSession()
+        let shown = [ManagedSession.Denial(id: "a", tool: "Bash", detail: "ls", rule: "Bash(ls)", isWholeTool: false, scopeNote: nil)]
+        let other = [ManagedSession.Denial(id: "b", tool: "Bash", detail: "rm -rf build", rule: "Bash(rm -rf build)", isWholeTool: false, scopeNote: nil)]
+        managed.pending = other
+        check(!managed.approvePending(shown: shown))
+        check(managed.pending == other) // untouched, waiting for its own dialog
+        managed.denyPending(shown: shown)
+        check(managed.pending == other)
+        managed.denyPending(shown: other)
+        check(managed.pending.isEmpty)
+        check(!managed.approvePending(shown: []))
     }
 
     /// A hard link inside the folder can be the same file as one outside it, so it is never allowed by path.

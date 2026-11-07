@@ -46,6 +46,7 @@ public final class NovaHost {
     private var bag = Set<AnyCancellable>()
     private var fnMonitors: [Any] = []
     private var isFnDown = false
+    private var isReviewing = false
 
     public init(defaults: UserDefaults = UserDefaults(suiteName: NovaHost.settingsDomain) ?? .standard,
                 lock: NovaLock = NovaLock(url: NovaLock.defaultURL)) {
@@ -166,8 +167,12 @@ public final class NovaHost {
 
     /// The approval dialog: every refused call in full; allow them all or none.
     private func reviewApprovals() {
+        // One dialog at a time: the list can change while one is open, and that dialog re-checks it when it closes.
+        guard !isReviewing else { return }
         let pending = managed.pending
         guard !pending.isEmpty else { return }
+        isReviewing = true
+        defer { isReviewing = false }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Claude wants to run \(pending.count == 1 ? "this" : "these \(pending.count)") in \(managed.folder?.lastPathComponent ?? "its folder")"
@@ -191,7 +196,12 @@ public final class NovaHost {
         let answer = alert.runModal()
         enable.invalidate()
         let allowed = answer.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + ApprovalDialogSpec.allowIndex
-        if allowed { managed.approvePending() } else { managed.denyPending() }
+        // Only what was shown is answered. If the list changed meanwhile, show the new one instead.
+        if managed.pending != pending {
+            DispatchQueue.main.async { [weak self] in self?.reviewApprovals() }
+            return
+        }
+        if allowed { managed.approvePending(shown: pending) } else { managed.denyPending(shown: pending) }
     }
 
     // MARK: Hold fn to talk
