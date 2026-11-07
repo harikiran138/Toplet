@@ -1,0 +1,107 @@
+import Defaults
+import NovaPermissions
+import NovaSettings
+import SwiftUI
+
+/// Settings page "Nova" (Developer group). The switch that runs Nova inside Toplet, and Nova's own preferences.
+/// These are bound to the same `NovaSettings` object the built-in Nova uses, which reads and writes Nova's own
+/// preferences domain (`dev.nova.app`), so Nova.app and Toplet always share one set of settings. Options that only
+/// meant something for Nova.app's floating pill (size, glass, mini pill) are left out; the notch has none of them.
+struct NovaSettingsPage: View {
+    @ObservedObject private var integration = NovaIntegration.shared
+    @ObservedObject private var settings = NovaIntegration.shared.settings
+    @ObservedObject private var permissions = NovaIntegration.shared.permissions
+    @Default(.enableBuiltInNova) private var builtIn
+
+    private func highlightID(_ title: String) -> String { "nova-\(title)" }
+
+    var body: some View {
+        Form {
+            Section {
+                Defaults.Toggle(key: .enableBuiltInNova) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Run Nova inside Toplet")
+                        Text("Toplet runs Nova itself, so Nova.app is not needed. While Nova.app is open, it keeps running Nova and Toplet takes over once you quit it.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Run Nova inside Toplet"))
+                LabeledContent("Status", value: statusText)
+                if integration.state != .running {
+                    Text("Changes here are saved now and take effect the next time Nova starts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Nova")
+            }
+
+            Section {
+                Toggle("Hold fn to talk", isOn: Binding(get: { settings.holdFnToTalk }, set: { on in
+                    settings.holdFnToTalk = on
+                    // Ask macOS only now, because the person turned it on.
+                    if on && !permissions.isAccessibilityTrusted { permissions.requestAccessibility() }
+                }))
+                .settingsHighlight(id: highlightID("Hold fn to talk"))
+                if settings.holdFnToTalk {
+                    LabeledContent("Accessibility", value: permissions.isAccessibilityTrusted ? "Allowed" : "Not allowed")
+                    if !permissions.isAccessibilityTrusted {
+                        Button("Open Accessibility settings") { permissions.openAccessibilitySettings() }
+                    }
+                    Text("Set System Settings › Keyboard › “Press 🌐 key to” to “Do Nothing”, or fn also opens emoji or dictation.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                TextField("Custom parlar path", text: $settings.parlarPath, prompt: Text("Found automatically"))
+                    .settingsHighlight(id: highlightID("Custom parlar path"))
+            } header: {
+                Text("Voice")
+            }
+
+            Section {
+                Toggle("Start talking when Nova starts", isOn: $settings.autoStartVoice)
+                    .settingsHighlight(id: highlightID("Start talking when Nova starts"))
+                Toggle("Follow the session that has voice focus", isOn: $settings.followFocusedSession)
+                Toggle("Restore voice focus when none is set", isOn: $settings.autoRefocus)
+                Toggle("Turn voice back on if it stops by itself", isOn: $settings.keepVoiceOn)
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("Open a new session for new work when the current one is busy", isOn: $settings.autoNewSession)
+                    Text("A session opened this way starts real work in that folder, without its folder settings. It never opens while another one runs.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .settingsHighlight(id: highlightID("Open a new session for new work"))
+            } header: {
+                Text("Behaviour")
+            }
+
+            Section {
+                Toggle("Keep conversation history", isOn: $settings.keepHistory)
+                    .settingsHighlight(id: highlightID("Keep conversation history"))
+                Text("Kept in ~/Library/Application Support/Nova/conversation.json, readable only by you.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Conversation")
+            }
+
+            Section {
+                Text("Nova does not use the microphone. parlar records, and macOS shows its recording indicator. Nova reads Claude Code transcripts on this Mac only and sends nothing over the network itself.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Privacy")
+            }
+        }
+        .onAppear { permissions.refresh() }
+    }
+
+    private var statusText: String {
+        switch integration.state {
+        case .off: return builtIn ? "Starting…" : "Off — the Nova tab shows Nova.app"
+        case .waitingForNovaApp: return "Waiting — Nova.app is running Nova"
+        case .running: return "Running inside Toplet"
+        }
+    }
+}

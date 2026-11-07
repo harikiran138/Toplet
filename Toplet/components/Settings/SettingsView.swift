@@ -67,6 +67,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case notes
     case terminal
     case aiAgents
+    case nova
     case about
 
     var id: String { rawValue }
@@ -80,7 +81,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .timer, .calendar, .notes:                                      return .productivity
         case .clipboard, .screenAssistant, .colorPicker, .shelf,
              .downloads, .shortcuts:                                         return .utilities
-        case .stats, .terminal, .aiAgents:                                   return .developer
+        case .stats, .terminal, .aiAgents, .nova:                            return .developer
         case .extensions:                                                    return .integrations
         case .about:                                                         return .info
         }
@@ -109,6 +110,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .notes: return String(localized: "Notes")
         case .terminal: return String(localized: "Terminal")
         case .aiAgents: return String(localized: "AI Agents")
+        case .nova: return String(localized: "Nova")
         case .about: return String(localized: "About")
         }
     }
@@ -136,6 +138,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .notes: return "note.text"
         case .terminal: return "apple.terminal"
         case .aiAgents: return "sparkles"
+        case .nova: return "waveform.circle.fill"
         case .about: return "info.circle"
         }
     }
@@ -163,6 +166,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .notes: return Color(red: 0.979, green: 0.716, blue: 0.153, opacity: 1.000)
         case .terminal: return Color(red: 0.2, green: 0.8, blue: 0.4)
         case .aiAgents: return Color(red: 0.86, green: 0.45, blue: 0.30)
+        case .nova: return Color(red: 0.09, green: 0.62, blue: 0.66)
         case .about: return .secondary
         }
     }
@@ -499,6 +503,12 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .aiAgents, title: "Show agents in the closed notch", keywords: ["agents","indicator","closed notch","live activity","glyph"], highlightID: SettingsTab.aiAgents.highlightID(for: "Show agents in the closed notch")),
         SettingsSearchEntry(tab: .aiAgents, title: "Sound when an agent finishes", keywords: ["agents","notify","finish","sound","done"], highlightID: SettingsTab.aiAgents.highlightID(for: "Sound when an agent finishes")),
         SettingsSearchEntry(tab: .aiAgents, title: "Agents panel height", keywords: ["agents","height","size","panel","notch","taller"], highlightID: SettingsTab.aiAgents.highlightID(for: "Agents panel height")),
+        SettingsSearchEntry(tab: .nova, title: "Run Nova inside Toplet", keywords: ["nova","voice","built-in","nova.app","assistant","parlar"], highlightID: SettingsTab.nova.highlightID(for: "Run Nova inside Toplet")),
+        SettingsSearchEntry(tab: .nova, title: "Hold fn to talk", keywords: ["nova","fn","push to talk","voice","accessibility"], highlightID: SettingsTab.nova.highlightID(for: "Hold fn to talk")),
+        SettingsSearchEntry(tab: .nova, title: "Start talking when Nova starts", keywords: ["nova","voice","auto start","conversation"], highlightID: SettingsTab.nova.highlightID(for: "Start talking when Nova starts")),
+        SettingsSearchEntry(tab: .nova, title: "Open a new session for new work", keywords: ["nova","new session","claude","voice","work"], highlightID: SettingsTab.nova.highlightID(for: "Open a new session for new work")),
+        SettingsSearchEntry(tab: .nova, title: "Keep conversation history", keywords: ["nova","history","conversation","privacy"], highlightID: SettingsTab.nova.highlightID(for: "Keep conversation history")),
+        SettingsSearchEntry(tab: .nova, title: "Custom parlar path", keywords: ["nova","parlar","voice engine","path"], highlightID: SettingsTab.nova.highlightID(for: "Custom parlar path")),
         SettingsSearchEntry(tab: .aiAgents, title: "Terminal jumping permission", keywords: ["agents","automation","apple events","terminal","iterm","jump","permission"], highlightID: SettingsTab.aiAgents.highlightID(for: "Terminal jumping permission")),
     ]
 
@@ -844,6 +854,7 @@ struct SettingsView: View {
             .stats,
             .terminal,
             .aiAgents,
+            .nova,
             // Integrations
             .extensions,
             // Info
@@ -1036,7 +1047,7 @@ struct SettingsView: View {
 
     private func isTabVisible(_ tab: SettingsTab) -> Bool {
         switch tab {
-        case .timer, .stats, .clipboard, .screenAssistant, .colorPicker, .shelf, .notes, .terminal, .aiAgents:
+        case .timer, .stats, .clipboard, .screenAssistant, .colorPicker, .shelf, .notes, .terminal, .aiAgents, .nova:
             return !enableMinimalisticUI
         default:
             return true
@@ -1129,6 +1140,10 @@ struct SettingsView: View {
         case .aiAgents:
             SettingsForm(tab: .aiAgents) {
                 AIAgentsSettings()
+            }
+        case .nova:
+            SettingsForm(tab: .nova) {
+                NovaSettingsPage()
             }
         case .about:
             if let controller = updaterController {
@@ -8030,16 +8045,6 @@ struct StatsSettings: View {
                     Text("Show Nova tab")
                 }
                 .settingsHighlight(id: highlightID("Show Nova tab"))
-
-                Defaults.Toggle(key: .enableBuiltInNova) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Run Nova inside Toplet")
-                        Text("Toplet runs Nova itself, so Nova.app is not needed. While Nova.app is open, it keeps running Nova and Toplet takes over once you quit it.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .settingsHighlight(id: highlightID("Run Nova inside Toplet"))
 
                 Defaults.Toggle(key: .enableVideoTab) {
                     Text("Show Video tab")

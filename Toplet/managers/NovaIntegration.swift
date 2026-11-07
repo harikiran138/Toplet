@@ -2,6 +2,8 @@ import Combine
 import Defaults
 import Foundation
 import NovaHost
+import NovaPermissions
+import NovaSettings
 import os.log
 
 // Glue between NovaKit (Nova's modules, see NovaKit/ and docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md) and Toplet.
@@ -41,6 +43,10 @@ final class NovaIntegration: ObservableObject {
     private var retry: Timer?
 
     private init() {}
+
+    /// Nova's preferences (domain `dev.nova.app`) for the Settings page. Building the host starts nothing.
+    var settings: NovaSettings { host.settings }
+    var permissions: PermissionCenter { host.permissions }
 
     /// Call once from applicationDidFinishLaunching.
     func configure() {

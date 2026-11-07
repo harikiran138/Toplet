@@ -55,6 +55,8 @@ let package = Package(
                 .product(name: "SwiftUIIntrospect", package: "swiftui-introspect"),
                 .product(name: "AtollExtensionKit", package: "AtollExtensionKit"),
                 .product(name: "NovaHost", package: "NovaKit"),
+                .product(name: "NovaSettings", package: "NovaKit"),
+                .product(name: "NovaPermissions", package: "NovaKit"),
             ],
             path: "Sources/Atoll",
             swiftSettings: [
