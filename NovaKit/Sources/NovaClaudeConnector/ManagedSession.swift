@@ -467,6 +467,9 @@ public enum StreamParser {
         if let attrs = try? fm.attributesOfItem(atPath: path) {
             let type = attrs[.type] as? FileAttributeType
             guard type == .typeRegular else { return nil } // not a folder, not a symlink
+            // A hard link is the same file under another name, maybe outside the folder: editing it here would
+            // change that file too, and no path check can tell.
+            guard ((attrs[.referenceCount] as? NSNumber)?.intValue ?? 1) <= 1 else { return nil }
             guard let real = realPath(path) else { return nil }
             resolved = real
         } else {

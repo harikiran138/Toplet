@@ -20,6 +20,7 @@ let package = Package(
         .library(name: "NovaSessionManager", targets: ["NovaSessionManager"]),
         .library(name: "NovaActivityMonitor", targets: ["NovaActivityMonitor"]),
         .library(name: "NovaCompanionUI", targets: ["NovaCompanionUI"]),
+        .library(name: "NovaHost", targets: ["NovaHost"]),
     ],
     targets: [
         .target(name: "NovaCore"),
@@ -38,12 +39,20 @@ let package = Package(
                 "NovaActivityMonitor", "NovaSettings", "NovaPermissions",
             ]
         ),
+        // Runs Nova inside a host app (Toplet): what NovaApp's delegate did, minus the menu bar and the socket.
+        .target(
+            name: "NovaHost",
+            dependencies: [
+                "NovaCore", "NovaVoice", "NovaEmotion", "NovaConversation", "NovaClaudeConnector",
+                "NovaSessionManager", "NovaActivityMonitor", "NovaCompanionUI", "NovaSettings", "NovaPermissions",
+            ]
+        ),
         // Run with `swift run NovaSelfTest` (see the file's header for why it is not a test target).
         .executableTarget(
             name: "NovaSelfTest",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost",
             ],
             path: "Tests/NovaSelfTest",
             exclude: ["Fixtures"] // read from the source folder at run time

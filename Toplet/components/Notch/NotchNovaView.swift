@@ -22,8 +22,14 @@ struct NotchNovaView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { nova.start() }
-        .onDisappear { vm.setScrollGestureSuppression(false, token: scrollGestureToken) }
+        .onAppear {
+            nova.start()
+            nova.setWatched(true)
+        }
+        .onDisappear {
+            nova.setWatched(false)
+            vm.setScrollGestureSuppression(false, token: scrollGestureToken)
+        }
     }
 
     private func content(_ frame: NovaFrame) -> some View {
@@ -80,8 +86,11 @@ struct NotchNovaView: View {
             }
             .disabled(!isTalking)
             .opacity(isTalking ? 1 : 0.4)
-            NovaControlButton(label: "Show details", icon: "arrow.up.right.square", accent: accent) {
-                nova.send(.details)
+            // The details live in Nova.app for now; Nova running inside Toplet gets them in a later step.
+            if !nova.isBuiltIn {
+                NovaControlButton(label: "Show details", icon: "arrow.up.right.square", accent: accent) {
+                    nova.send(.details)
+                }
             }
         }
     }

@@ -5,6 +5,7 @@ import Foundation
 @testable import NovaConversation
 @testable import NovaCore
 @testable import NovaEmotion
+@testable import NovaHost
 @testable import NovaPermissions
 @testable import NovaSessionManager
 @testable import NovaSettings
@@ -19,6 +20,9 @@ struct SafetyTests {
         backoffGrowsWhileAConnectionKeepsFailing()
         gitCallsTakeNoOptionalLocksAndSkipCredentialFiles()
         autoOpenedSessionNeverInheritsFolderTrust()
+        hardLinkedFilesAreNeverAllowed()
+        hostLockAllowsOneNovaAtATime()
+        hostFrameHasEveryFieldTheNotchReads()
     }
 
     static func makeModel(readOnly: Bool, parlar: ParlarClient, autoStart: Bool = false) -> CompanionModel {
@@ -74,6 +78,50 @@ struct SafetyTests {
         managed.setTrust(true)
         managed.prepareNew(in: folder.deletingLastPathComponent())
         check(!managed.trustFolderConfig)
+    }
+
+    /// A hard link inside the folder can be the same file as one outside it, so it is never allowed by path.
+    func hardLinkedFilesAreNeverAllowed() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nova-link-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = StreamParser.realPath(folder.path) ?? folder.path
+        let single = root + "/single.txt", outside = root + "/outside.txt", link = root + "/link.txt"
+        FileManager.default.createFile(atPath: single, contents: Data("a".utf8))
+        FileManager.default.createFile(atPath: outside, contents: Data("b".utf8))
+        check(Darwin.link(outside, link) == 0)
+        let inside = URL(fileURLWithPath: root)
+        check(StreamParser.safeFilePath(single, mustExist: true, inside: inside) == single)
+        check(StreamParser.safeFilePath(link, mustExist: true, inside: inside) == nil)
+        check(StreamParser.safeFilePath(outside, mustExist: true, inside: inside) == nil) // its count is 2 as well
+    }
+
+    /// The built-in Nova and Nova.app share one lock file, so only one of them ever steers voice.
+    func hostLockAllowsOneNovaAtATime() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nova-lock-\(UUID().uuidString)/nova.lock")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let first = NovaLock(url: url), second = NovaLock(url: url)
+        check(first.acquire())
+        check(first.acquire()) // holding it already is fine
+        check(!second.acquire())
+        first.release()
+        check(second.acquire())
+        second.release()
+        check(!second.isHeld)
+    }
+
+    /// The notch decodes the built-in Nova's frame with the same type as Nova.app's socket line, so every field it
+    /// needs must be there with the same name and kind.
+    func hostFrameHasEveryFieldTheNotchReads() {
+        let model = Self.makeModel(readOnly: true, parlar: ParlarClient(pathOverride: { "/nonexistent" }))
+        guard let data = try? LiveFrame.encoder.encode(LiveFrame(model: model)),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { check(false); return }
+        for key in ["v", "phase", "headline", "emotion", "intensity", "accent", "levels", "voiceLevel", "micMuted", "voiceActive", "face", "label"] {
+            check(o[key] != nil)
+        }
+        check(o["v"] as? Int == 1)
+        check((o["accent"] as? [Double])?.count == 3)
+        check(o["phase"] is String && o["micMuted"] is Bool && o["levels"] is [Double])
     }
 }
 

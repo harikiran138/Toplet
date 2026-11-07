@@ -68,7 +68,6 @@ public final class GitChangesMonitor: ObservableObject {
     nonisolated public static let diffLineLimit = 1500
     static let git = URL(fileURLWithPath: "/usr/bin/git")
 
-    private var filterCache: [String: [String]] = [:]
     /// Why the last scan found no repo, when git said why.
     private var discoverError: String?
     private var ticket = 0
@@ -79,7 +78,6 @@ public final class GitChangesMonitor: ObservableObject {
     public func follow(_ folder: String?) {
         guard folder != root else { return }
         root = folder
-        filterCache.removeAll()
         repos = []
         repo = nil
         files = []
@@ -321,17 +319,16 @@ public final class GitChangesMonitor: ObservableObject {
     }
 
     /// `-c filter.<name>.<key>=` for each filter key from the repo's own config; nil if that lookup failed.
+    /// Looked up before every call, never cached: a filter added to the repo's config after the first look
+    /// would otherwise run on the next diff or `add -A`.
     private func filterOverrides(_ cwd: String) async -> [String]? {
-        if let known = filterCache[cwd] { return known }
         let r = await ProcessRunner.run(
             Self.git,
             Self.basePrefix + ["config", "--includes", "--show-scope", "--null", "--name-only", "--get-regexp", "^filter\\."],
             timeout: 10, in: URL(fileURLWithPath: cwd)
         )
         guard r.status == 0 || r.status == 1 else { return nil } // 1: no filters configured
-        let overrides = Self.filterOverrides(fromConfigOutput: r.out)
-        filterCache[cwd] = overrides
-        return overrides
+        return Self.filterOverrides(fromConfigOutput: r.out)
     }
 
     // MARK: Parsers (pure, tested)

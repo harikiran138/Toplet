@@ -309,6 +309,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Release the agents socket; approvals that are still pending fall back to the agent's own prompt.
         MainActor.assumeIsolated { AgentsRuntime.shared.shutdown() }
+        // Stop the built-in Nova's child processes and free Nova's lock (parlard keeps running).
+        MainActor.assumeIsolated { NovaIntegration.shared.shutdown() }
 
         let userInfo: [String: Any] = [
             AtollDistributedNotifications.UserInfoKey.sourcePID: NSNumber(value: ProcessInfo.processInfo.processIdentifier)
@@ -750,6 +752,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessInfo.processInfo.disableSuddenTermination()
         // Nova's live captions for the Nova tab; reconnects by itself if Nova starts later.
         if Defaults[.enableNovaTab] { NovaLiveClient.shared.start() }
+        // Nova inside Toplet; does nothing until "Run Nova inside Toplet" is on.
+        MainActor.assumeIsolated { NovaIntegration.shared.configure() }
         // If a previous run crashed while it had the system HUD or wallpaper processes stopped
         // (SIGSTOP), nothing resumed them. SIGCONT is harmless to a running process, so always send it.
         SystemOSDManager.resumeOSDUIHelperForTermination()

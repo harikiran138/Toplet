@@ -166,14 +166,13 @@ The honest picture: there are two separate things people call "the mod".
 
 | Today | After | Rule |
 |---|---|---|
-| UserDefaults `dev.nova.app` (15 keys; set now: autoStartVoice, companionScale 0.7, faceOnPill, glassStyle, glassTint, miniMode, parlarPath) | Toplet's defaults under `nova.*` | One-time import on first start of Toplet-Nova. Copy only keys that exist in `dev.nova.app` and are not yet in Toplet. Write a marker `nova.importedFrom = dev.nova.app@<date>`. **Never delete** the old domain. |
-| Keys that mean nothing in the notch (companionScale, miniMode, faceOnPill, glassStyle) | kept in Toplet defaults, unused | Kept so a rollback to Nova.app finds the same values. |
+| UserDefaults `dev.nova.app` (15 keys; set now: autoStartVoice, companionScale 0.7, faceOnPill, glassStyle, glassTint, miniMode, parlarPath) | **the same domain, read in place** (changed during step 2) | Toplet is not sandboxed, so `NovaHost` opens `UserDefaults(suiteName: "dev.nova.app")` directly. Nothing is copied, so nothing can be lost or drift, and a rollback to Nova.app sees every change made in Toplet. The only new Toplet key is the switch `enableBuiltInNova`. |
+| Keys that mean nothing in the notch (companionScale, miniMode, faceOnPill, glassStyle) | left in that domain, unused by Toplet | Still there for Nova.app. |
 | `~/Library/Application Support/Nova/` (conversation, turns, events) | **same folder, same file names** | Not moved. NovaBench and the self-test keep reading the same paths. |
 | `nova.lock` | same lock file | Toplet-Nova takes the same lock. If the old Nova.app holds it, Toplet-Nova does not start and the tab falls back to NovaLiveClient. This stops two Novas fighting over voice focus. |
 | Accessibility for hold-fn | Toplet's existing grant | Ask only when hold-fn is turned on, as now. Ad hoc rebuilds still need re-granting. |
 
-A self-test check reads a fixture `dev.nova.app` plist into an in-memory defaults suite and confirms
-every key arrives unchanged.
+Step 3 therefore shrinks to the Settings › Nova page, bound to the same `NovaSettings` object.
 
 ## 6. Order of work (each step ships on its own and can be undone)
 

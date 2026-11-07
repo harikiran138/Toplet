@@ -8031,6 +8031,16 @@ struct StatsSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Show Nova tab"))
 
+                Defaults.Toggle(key: .enableBuiltInNova) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Run Nova inside Toplet")
+                        Text("Toplet runs Nova itself, so Nova.app is not needed. While Nova.app is open, it keeps running Nova and Toplet takes over once you quit it.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Run Nova inside Toplet"))
+
                 Defaults.Toggle(key: .enableVideoTab) {
                     Text("Show Video tab")
                 }

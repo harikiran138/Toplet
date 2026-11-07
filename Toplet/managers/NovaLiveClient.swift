@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import NovaHost
 import SwiftUI
 
 /// One frame of what Nova's pill shows. Nova streams these over a local socket (see Nova's LiveBridge).
@@ -34,12 +35,16 @@ enum NovaCommand: String {
 
 /// Listens to Nova on `~/Library/Application Support/Nova/live.sock` and keeps the latest frame. It
 /// reconnects by itself, so it does not matter which app starts first. Words only live in memory.
+/// When Toplet runs Nova itself (`NovaIntegration`), the frames come from that built-in Nova instead, in the
+/// same format, and the buttons go straight to it.
 @MainActor
 final class NovaLiveClient: ObservableObject {
     static let shared = NovaLiveClient()
 
     @Published private(set) var frame: NovaFrame?
     @Published private(set) var isConnected = false
+    /// True while the frames come from the Nova running inside Toplet, not from Nova.app.
+    @Published private(set) var isBuiltIn = false
 
     private var fd: Int32 = -1
     private var source: DispatchSourceRead?
@@ -47,6 +52,9 @@ final class NovaLiveClient: ObservableObject {
     private var retry: Timer?
     private var started = false
     private let decoder = JSONDecoder()
+    private var builtIn: NovaHost?
+    private var builtInTimer: Timer?
+    private var isWatched = false
 
     private var socketPath: String {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -63,12 +71,63 @@ final class NovaLiveClient: ObservableObject {
     }
 
     func send(_ command: NovaCommand) {
+        if let builtIn { builtIn.perform(command.rawValue); return }
         guard fd >= 0 else { return }
         let line = Array((command.rawValue + "\n").utf8)
         if write(fd, line, line.count) < 0 && errno != EAGAIN { disconnect() }
     }
 
+    /// Switches to the Nova running inside Toplet: the socket is closed and not retried while it runs.
+    func attachBuiltIn(_ host: NovaHost) {
+        disconnect()
+        builtIn = host
+        isBuiltIn = true
+        isConnected = true
+        host.setWatched(isWatched)
+        readBuiltIn()
+        if isWatched { startBuiltInFrames() }
+    }
+
+    /// Back to Nova.app's socket (the built-in Nova stopped).
+    func detachBuiltIn() {
+        builtInTimer?.invalidate()
+        builtInTimer = nil
+        builtIn = nil
+        isBuiltIn = false
+        isConnected = false
+        frame = nil
+    }
+
+    /// The Nova tab is on screen or not. The built-in Nova is read ten times a second only while it is, and polls
+    /// parlard less often while it is not, as Nova.app did when nobody was listening.
+    func setWatched(_ watched: Bool) {
+        guard watched != isWatched else { return }
+        isWatched = watched
+        guard let builtIn else { return }
+        builtIn.setWatched(watched)
+        if watched {
+            readBuiltIn()
+            startBuiltInFrames()
+        } else {
+            builtInTimer?.invalidate()
+            builtInTimer = nil
+        }
+    }
+
+    private func startBuiltInFrames() {
+        guard builtInTimer == nil else { return }
+        builtInTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readBuiltIn() }
+        }
+    }
+
+    private func readBuiltIn() {
+        guard let data = builtIn?.frameJSON(), let decoded = try? decoder.decode(NovaFrame.self, from: data) else { return }
+        if decoded != frame { frame = decoded }
+    }
+
     private func connect() {
+        guard builtIn == nil else { return }
         let path = socketPath
         guard FileManager.default.fileExists(atPath: path) else { return }
         let sock = socket(AF_UNIX, SOCK_STREAM, 0)
