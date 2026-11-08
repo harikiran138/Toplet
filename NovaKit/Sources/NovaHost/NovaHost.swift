@@ -51,6 +51,7 @@ public final class NovaHost {
     private var detailsPanel: DetailsWindow?
     private var hotKey: NovaHotKey?
     private var isTabWatched = false
+    private var phraseTask: Task<Void, Never>?
     public var isShowingDetails: Bool { detailsPanel?.isVisible == true }
 
     public init(defaults: UserDefaults = UserDefaults(suiteName: NovaHost.settingsDomain) ?? .standard,
@@ -78,6 +79,14 @@ public final class NovaHost {
         // The personality you chose last, as Nova.app restores it first.
         model.restorePersona()
         parlar.start()
+        // parlard keeps Nova's local sentences (open safari, volume 30) in memory only: send them now and every
+        // five minutes, as Nova.app does, or those phrases just go to Claude.
+        phraseTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                await self?.model.refreshToolPhrases()
+                try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)
+            }
+        }
         emotion.start()
         engine.start()
         // Recovering tasks left running by a crash is safe here: the lock means no other Nova does it too.
@@ -105,6 +114,8 @@ public final class NovaHost {
     public func stop() {
         guard isRunning else { return }
         isRunning = false
+        phraseTask?.cancel()
+        phraseTask = nil
         hotKey = nil
         detailsPanel?.orderOut(nil)
         detailsPanel = nil

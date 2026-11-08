@@ -31,6 +31,7 @@ struct ParlarEventTests {
         check((try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[],"awake":false}"#.utf8)))?.awake == false)
         check((try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[]}"#.utf8)))?.awake == nil)
         check(ParlarEvent.decode(line: #"{"ui":"notice","text":"mic overloaded"}"#) == .notice("mic overloaded"))
+        check(ParlarEvent.decode(line: #"{"ui":"local","text":"open safari"}"#) == .local("open safari"))
         let caption = ParlarEvent.decode(line: #"{"ui":"caption","who":"user","text":"hi","partial":true}"#)
         check(caption == .caption(Caption(who: "user", text: "hi", session: nil, partial: true, call: nil)))
     }

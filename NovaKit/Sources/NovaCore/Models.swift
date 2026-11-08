@@ -83,6 +83,9 @@ public enum ParlarEvent: Equatable, Sendable {
     case wake(awake: Bool)
     /// The wake gate was switched on or off (`parlar ctl wake on|off`).
     case wakeGate(on: Bool, phrase: String)
+    /// A turn that matched one of Nova's local sentences (`parlar ctl local`): Nova runs it, and
+    /// parlar gave it to no session.
+    case local(String)
     case unknown(String)
 
     private struct Raw: Decodable {
@@ -118,6 +121,7 @@ public enum ParlarEvent: Equatable, Sendable {
             return .caption(Caption(who: raw.who ?? "agent", text: raw.text ?? "", session: raw.session, partial: raw.partial ?? false, call: raw.call))
         case "wake": return .wake(awake: raw.awake ?? false)
         case "wake_gate": return .wakeGate(on: raw.on ?? true, phrase: raw.phrase ?? "")
+        case "local": return .local(raw.text ?? "")
         default: return .unknown(raw.ui)
         }
     }

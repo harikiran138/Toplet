@@ -1,5 +1,7 @@
 import Foundation
 @testable import NovaCore
+@testable import NovaVoice
+@testable import NovaCompanionUI
 @testable import NovaTools
 
 /// A Mac that opens nothing: it records what the tools asked for.
@@ -44,6 +46,8 @@ struct ToolTests {
         await shortcutsRunOnlyByTheirRealName()
         await volumeTakesOnlyANumber()
         await theGateAsksForEverythingButSafe()
+        phrasesAreExactAndSafeOnly()
+        await localTurnsRunTheToolAndSpeak()
     }
 
     func tiersAreDeclaredAndUnknownIsCritical() {
@@ -125,5 +129,47 @@ struct ToolTests {
         check(yes.say == "copied text")
         let unknown = await NovaToolRunner.run("rm.everything", on: mac) { _, _ in true }
         check(unknown.ok == false)
+    }
+
+    func phrasesAreExactAndSafeOnly() {
+        let p = ToolPhrase.sentences(apps: ["Safari", "Google Chrome", "System Settings", "Zoho Settings", "Notes"])
+        check(p["open safari"] == ToolCall("app.open", ["name": "Safari"]))
+        check(p["please open google chrome"] == ToolCall("app.open", ["name": "Google Chrome"]))
+        check(p["switch to chrome"] == ToolCall("app.open", ["name": "Google Chrome"])) // unique last word
+        check(p["open settings"] == nil) // two apps end in "settings": never guessed
+        check(p["volume 30"] == ToolCall("volume.set", ["level": "30"]) && p["set the volume to 100"] != nil)
+        check(p["volume 101"] == nil && p["whats the volume"] == ToolCall("volume.get"))
+        check(p["open safari and check the pull request"] == nil) // longer requests stay with Claude
+        check(Set(p.values.map(\.tool)).allSatisfy { NovaTools.tier(of: $0) == .safe }) // no sentence reaches a risky tool
+        check(p.keys.allSatisfy { $0 == ToolPhrase.key($0) }) // keys are already in parlar's normal form
+        check(ToolPhrase.key("  What's  the VOLUME? ") == "whats the volume" && ToolPhrase.key("Google-Chrome.") == "google chrome")
+    }
+
+    @MainActor func localTurnsRunTheToolAndSpeak() async {
+        var calls: [[String]] = []
+        let parlar = ParlarClient(pathOverride: { "/nonexistent" })
+        parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
+        let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
+        let mac = FakeMac()
+        model.mac = mac
+        model.localSentencesFile = FileManager.default.temporaryDirectory.appendingPathComponent("nova-local-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: model.localSentencesFile) }
+        await model.refreshToolPhrases()
+        check(calls.last == ["local", model.localSentencesFile.path])
+        let written = (try? String(contentsOf: model.localSentencesFile, encoding: .utf8)) ?? ""
+        check(written.contains("open safari\n") && written.contains("volume 30"))
+        let attrs = try? FileManager.default.attributesOfItem(atPath: model.localSentencesFile.path)
+        check((attrs?[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        await model.runLocal("Open Safari!")
+        check(mac.opened.map(\.lastPathComponent) == ["Safari.app"] && calls.last == ["speak", "Opened Safari."])
+        await model.runLocal("volume 30")
+        check(mac.commands.last == ["/usr/bin/osascript", "-e", "set volume output volume 30"])
+        await model.runLocal("delete my files")
+        check(calls.last == ["speak", "I didn't catch which command that was."])
+        let readOnly = SafetyTests.makeModel(readOnly: true, parlar: parlar)
+        readOnly.mac = FakeMac()
+        let before = calls.count
+        await readOnly.runLocal("open safari")
+        check(calls.count == before) // a read-only Nova (snapshots) never acts
     }
 }

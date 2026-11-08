@@ -116,6 +116,17 @@ public final class ParlarClient: ObservableObject {
     public func setWakeGate(_ on: Bool) async { await ctl(["wake", on ? "on" : "off"]) }
     /// Forget the learned pause length (adaptive endpointing starts over).
     public func resetPauses() async { await ctl(["pauses", "reset"]) }
+    /// Tell parlar which sentences Nova answers itself (one per line, through a 0600 file); a turn
+    /// that is exactly one of them comes back as `.local` and never reaches a session.
+    @discardableResult
+    public func setLocalSentences(_ sentences: [String], file: URL) async -> Bool {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard (try? Data(sentences.joined(separator: "\n").utf8).write(to: file, options: .atomic)) != nil else { return false }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return await ctl(["local", file.path]).ok
+    }
+    /// Say a line out loud outside any session: the answer to a local command.
+    public func speak(_ text: String) async { await ctl(["speak", text]) }
     public func focus(_ session: String) async { await ctl(["focus", session]); await refreshState() }
 
     /// Delivers typed text to the focused session as if it had been spoken.

@@ -8,6 +8,7 @@ import NovaEmotion
 import NovaPermissions
 import NovaSessionManager
 import NovaSettings
+import NovaTools
 import NovaVoice
 import SwiftUI
 
@@ -280,6 +281,10 @@ public final class CompanionModel: ObservableObject {
     /// ask how the work is going (Claude still gets your words; Nova just answers first).
     func hear(_ event: ParlarEvent, at: Date) {
         turns.ingest(event, at: at)
+        if case let .local(text) = event {
+            Task { await runLocal(text) }
+            return
+        }
         guard case let .caption(c) = event, c.who == "user", !c.partial else { return }
         let id = events.captured(text: c.text, at: at)
         #if NOVA_FAULTS
@@ -508,6 +513,33 @@ public final class CompanionModel: ObservableObject {
     }
 
     /// parlar's `style.json`, beside its config: what Nova learned from your reactions.
+    /// The Mac the local tools act on; the self-tests swap in a fake.
+    var mac: MacSystem = LiveMac()
+    /// Nova's local sentences, keyed as parlar compares them.
+    private(set) var toolPhrases: [String: ToolCall] = [:]
+    var localSentencesFile = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Nova/local-sentences.txt")
+
+    /// Rebuild the sentences for the apps installed now and hand them to parlar. parlard keeps the
+    /// list in memory only, so NovaApp sends it again every few minutes and after parlard restarts.
+    public func refreshToolPhrases() async {
+        guard !isReadOnly else { return }
+        toolPhrases = ToolPhrase.sentences(apps: Array(mac.installedApps().keys))
+        await parlar.setLocalSentences(toolPhrases.keys.sorted(), file: localSentencesFile)
+    }
+
+    /// A turn parlar gave to Nova instead of Claude: run the tool and say what happened. Only safe
+    /// tools have sentences; anything else is refused here too, since voice has no approval step yet.
+    func runLocal(_ text: String) async {
+        guard !isReadOnly else { return }
+        guard let call = toolPhrases[ToolPhrase.key(text)] else {
+            await parlar.speak("I didn't catch which command that was.")
+            return
+        }
+        let result = await NovaToolRunner.run(call.tool, call.args, on: mac) { _, _ in false }
+        show(toast: result.say, for: 4)
+        await parlar.speak(result.say)
+    }
+
     public var stylePath: String { (parlarConfigPath as NSString).deletingLastPathComponent + "/style.json" }
 
     public var style: StyleProfile {
