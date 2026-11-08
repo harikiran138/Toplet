@@ -2,7 +2,7 @@
 import PackageDescription
 
 // NovaKit: Nova's modules as libraries, so Toplet runs Nova itself instead of talking to a separate Nova.app.
-// Copied from the Nova repo at 9432a12, kept in step with Nova ea5fea3 (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md, step 1); the menu bar app
+// Copied from the Nova repo at 9432a12, kept in step with Nova 7bc64c7 (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md, step 1); the menu bar app
 // (NovaApp) was left behind. Each module has one job. They stay separate Swift modules because Toplet compiles
 // all of Toplet/ into one module, where Nova's ProcessRunner and transcript types would clash with the agents layer.
 // Language mode 5 keeps the AppKit/Process code free of Sendable noise; shared state lives on the main actor.
@@ -20,6 +20,7 @@ let package = Package(
         .library(name: "NovaSessionManager", targets: ["NovaSessionManager"]),
         .library(name: "NovaActivityMonitor", targets: ["NovaActivityMonitor"]),
         .library(name: "NovaCompanionUI", targets: ["NovaCompanionUI"]),
+        .library(name: "NovaTools", targets: ["NovaTools"]),
         .library(name: "NovaHost", targets: ["NovaHost"]),
     ],
     targets: [
@@ -32,6 +33,8 @@ let package = Package(
         .target(name: "NovaClaudeConnector", dependencies: ["NovaCore"]),
         .target(name: "NovaSessionManager", dependencies: ["NovaCore", "NovaVoice", "NovaClaudeConnector"]),
         .target(name: "NovaActivityMonitor", dependencies: ["NovaCore", "NovaClaudeConnector"]),
+        // Native Mac tools (apps, Shortcuts, volume, clipboard) under Nova's own permissions, each with a tier.
+        .target(name: "NovaTools", dependencies: ["NovaCore"]),
         .target(
             name: "NovaCompanionUI",
             dependencies: [
@@ -52,7 +55,7 @@ let package = Package(
             name: "NovaSelfTest",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost", "NovaTools",
             ],
             path: "Tests/NovaSelfTest",
             exclude: ["Fixtures"] // read from the source folder at run time

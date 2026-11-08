@@ -1,0 +1,123 @@
+import Foundation
+import NovaCore
+
+/// One thing Nova can do on the Mac by itself, under its own permissions, with no Claude session:
+/// open an app, run a Shortcut, set the volume. Round 2's #1 (the native tool layer); the local
+/// brain and Claude (through MCP) will call the same tools, so both pass the same gate.
+///
+/// Every tool says how risky it is with a `VoicePermission.Tier`. A tool that does not say is
+/// critical, so a new tool can never slip through as harmless by omission (Home Assistant's
+/// `ToolAnnotations` default, `destructive: bool = True`).
+public protocol NovaTool: Sendable {
+    /// Dotted and lowercase: "app.open".
+    var name: String { get }
+    /// One line for menus, the local brain's tool list and the audit log.
+    var summary: String { get }
+    var tier: VoicePermission.Tier { get }
+    func run(_ args: [String: String], on mac: MacSystem) async -> ToolResult
+}
+
+extension NovaTool {
+    public var tier: VoicePermission.Tier { .critical }
+}
+
+/// What a tool did, as one short sentence Nova can say.
+public struct ToolResult: Equatable, Sendable {
+    public var ok: Bool
+    public var say: String
+
+    public init(ok: Bool, say: String) {
+        self.ok = ok
+        self.say = say
+    }
+
+    static func done(_ say: String) -> ToolResult { ToolResult(ok: true, say: say) }
+    static func failed(_ say: String) -> ToolResult { ToolResult(ok: false, say: say) }
+}
+
+/// A running app as the tools see it.
+public struct AppInfo: Equatable, Sendable {
+    public var name: String
+    public var bundleID: String
+    public var isActive: Bool
+
+    public init(name: String, bundleID: String, isActive: Bool = false) {
+        self.name = name
+        self.bundleID = bundleID
+        self.isActive = isActive
+    }
+}
+
+/// The parts of macOS the tools touch, behind one protocol so the self-tests run them against a
+/// fake Mac that opens nothing. `LiveMac` is the real one.
+public protocol MacSystem: Sendable {
+    func runningApps() -> [AppInfo]
+    /// Installed app bundle names, without ".app" ("Safari", "System Settings").
+    func installedApps() -> [String: URL]
+    func open(app: URL) async -> Bool
+    func activate(bundleID: String) -> Bool
+    func quit(bundleID: String) -> Bool
+    func run(_ executable: URL, _ args: [String]) async -> ProcessRunner.Result
+    func clipboard() -> String?
+    func setClipboard(_ text: String) -> Bool
+}
+
+/// The tools and their tiers.
+public enum NovaTools {
+    public static let all: [any NovaTool] = [
+        ListApps(), OpenApp(), FocusApp(), QuitApp(),
+        ListShortcuts(), RunShortcut(),
+        GetVolume(), SetVolume(),
+        ReadClipboard(), WriteClipboard(),
+    ]
+
+    public static func tool(named name: String) -> (any NovaTool)? {
+        all.first { $0.name == name.lowercased() }
+    }
+
+    /// A name no tool answers to is critical: the gate treats the unknown as the worst case.
+    public static func tier(of name: String) -> VoicePermission.Tier {
+        tool(named: name)?.tier ?? .critical
+    }
+}
+
+/// Runs a tool through the gate. Safe tools run at once. Sensitive and critical ones run only if
+/// `allow` says yes: the caller announces a sensitive one and asks for a strict yes on a critical
+/// one (`VoicePermission`'s rules), so the tool layer itself never decides what counts as a yes.
+public enum NovaToolRunner {
+    public static func run(
+        _ name: String, _ args: [String: String] = [:], on mac: MacSystem,
+        allow: (_ tool: String, _ tier: VoicePermission.Tier) async -> Bool
+    ) async -> ToolResult {
+        guard let tool = NovaTools.tool(named: name) else { return .failed("I don't have a tool called \(name).") }
+        if tool.tier != .safe {
+            let allowed = await allow(tool.name, tool.tier)
+            if !allowed { return .failed("Okay, I won't.") }
+        }
+        return await tool.run(args, on: mac)
+    }
+}
+
+/// Matches a spoken app name to an installed or running app: "chrome" finds "Google Chrome",
+/// "settings" finds "System Settings". Exact beats prefix beats word; ties go to the shortest.
+enum AppMatch {
+    static func best(_ spoken: String, in names: [String]) -> String? {
+        let want = normal(spoken)
+        guard !want.isEmpty else { return nil }
+        let scored = names.compactMap { name -> (String, Int)? in
+            let have = normal(name)
+            if have == want { return (name, 0) }
+            if have.hasPrefix(want) { return (name, 1) }
+            if have.split(separator: " ").contains(where: { $0 == Substring(want) || $0.hasPrefix(want) }) { return (name, 2) }
+            return nil
+        }
+        return scored.min { ($0.1, $0.0.count) < ($1.1, $1.0.count) }?.0
+    }
+
+    static func normal(_ s: String) -> String {
+        s.lowercased()
+            .replacingOccurrences(of: ".app", with: "")
+            .components(separatedBy: CharacterSet.alphanumerics.union(.whitespaces).inverted).joined()
+            .split(separator: " ").joined(separator: " ")
+    }
+}

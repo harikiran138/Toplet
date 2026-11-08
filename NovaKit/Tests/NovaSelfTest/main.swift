@@ -12,6 +12,7 @@ import Foundation
 @testable import NovaSettings
 @testable import NovaSessionManager
 @testable import NovaPermissions
+@testable import NovaTools
 
 struct ParlarEventTests {
     func decodesEveryIndicatorEvent() {
@@ -1199,6 +1200,8 @@ Task { @MainActor in
     await SafetyAsyncTests().run()
     current = "MemoryEndToEndTests.run"
     await MemoryEndToEndTests().run()
+    current = "ToolTests.run"
+    await ToolTests().run()
     current = "GitAsyncTests.sinceOpenedAndWorktreesWithRealGit"
     await GitAsyncTests().sinceOpenedAndWorktreesWithRealGit()
     print("conversation-flow cases: \(ConversationFlowTests.cases)")
