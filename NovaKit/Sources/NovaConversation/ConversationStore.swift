@@ -53,7 +53,10 @@ public final class ConversationStore: ObservableObject {
             let fm = FileManager.default
             try? fm.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            try? data.write(to: storeURL, options: [.atomic, .completeFileProtection])
+            // protected until the first unlock after boot, then writable while the screen is locked:
+            // Nova (and Toplet) keep listening behind a locked screen, and complete protection
+            // refused every save then, so the history was silently lost
+            try? data.write(to: storeURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storeURL.path)
         }
         saveWork = work
