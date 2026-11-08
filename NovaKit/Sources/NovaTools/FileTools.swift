@@ -45,7 +45,8 @@ enum FileSearch {
     /// places). A file without an extension is never a document.
     static let documentKinds: [UTType] = [.pdf, .plainText, .rtf, .image, .audiovisualContent, .spreadsheet, .presentation]
     static let codeKinds: [UTType] = [.executable, .application, .applicationBundle, .script, .shellScript, .unixExecutable,
-                                      .package, .bundle, .internetShortcut, .aliasFile, .symbolicLink, .diskImage]
+                                      .package, .bundle, .internetShortcut, .internetLocation, .aliasFile, .symbolicLink,
+                                      .diskImage, .html, .svg, .xml] // web pages and SVG open as file:// with JavaScript
     static let officeExtensions: Set<String> = ["doc", "docx", "pages", "odt", "md", "csv", "key", "numbers"]
 
     static func isDocument(_ url: URL) -> Bool {
