@@ -157,13 +157,14 @@ public final class NovaHost {
         updatePolling()
     }
 
-    /// The notch's buttons, by the same words the socket used: `voice`, `mute` or `details`.
+    /// The notch's buttons, by the same words the socket used: `voice`, `mute`, `details` or `dismiss` (the notice).
     public func perform(_ command: String) {
         guard isRunning else { return }
         switch command {
         case "voice": model.toggleVoice()
         case "mute": model.toggleMute()
         case "details": toggleDetails()
+        case "dismiss": model.dismissToast()
         default: break
         }
     }
@@ -273,12 +274,14 @@ public final class NovaHost {
 }
 
 /// What the notch draws, field for field what Nova.app's socket sent (`v` 1), so the notch decodes the
-/// built-in Nova and the old app the same way.
+/// built-in Nova and the old app the same way. `toast` (the pill's notice, such as an offline answer with its code)
+/// is left out while there is none, so frames stay readable by notches that predate it.
 public struct LiveFrame: Encodable, Equatable {
     public var v = 1
     public var phase: String
     public var headline: String
     public var status: String?
+    public var toast: String?
     public var emotion: String
     public var intensity: Double
     public var accent: [Double]
@@ -302,6 +305,7 @@ public struct LiveFrame: Encodable, Equatable {
         phase = model.parlar.phase.rawValue
         headline = model.headline
         status = model.status
+        toast = model.toast
         emotion = mood.emotion
         intensity = mood.intensity
         accent = [Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent)]

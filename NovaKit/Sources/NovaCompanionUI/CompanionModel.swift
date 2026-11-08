@@ -867,6 +867,13 @@ public final class CompanionModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
+    /// Clears the notice now (the notch's close button).
+    public func dismissToast() {
+        toastWork?.cancel()
+        toastWork = nil
+        toast = nil
+    }
+
     func noticePhase(_ p: VoicePhase) {
         if p == .unavailable, wasLive { show(toast: "Voice stopped: parlard is not running. Nova will reconnect when it is back.") }
         if p != .unavailable, wasUnavailable, wasLive { show(toast: "Voice is back.") }

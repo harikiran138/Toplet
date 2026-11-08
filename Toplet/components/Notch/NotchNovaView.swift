@@ -41,13 +41,25 @@ struct NotchNovaView: View {
                 Text(frame.label.isEmpty ? frame.phase.capitalized : frame.label)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(accent)
-                caption(frame)
-                if let status = frame.status, !status.isEmpty {
-                    Text(status).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                if let toast = frame.toast, !toast.isEmpty {
+                    // The notch is short, so Nova's notice (an offline answer with its code) takes the place of the
+                    // status, meter and voice rows until it clears itself or is closed.
+                    Text(frame.headline)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                    NovaToastCard(text: toast, accent: accent, scrollGestureToken: scrollGestureToken) {
+                        nova.send(.dismiss)
+                    }
+                } else {
+                    caption(frame)
+                    if let status = frame.status, !status.isEmpty {
+                        Text(status).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    }
+                    NovaMeterView(levels: frame.levels, accent: accent)
+                        .frame(height: 16)
+                    NovaVoiceModeRow(accent: accent)
                 }
-                NovaMeterView(levels: frame.levels, accent: accent)
-                    .frame(height: 16)
-                NovaVoiceModeRow(accent: accent)
             }
             controls(frame, accent: accent)
         }
@@ -111,6 +123,90 @@ struct NotchNovaView: View {
     private func openNova() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "dev.nova.app") else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+/// Nova's notice in the notch: prose in the caption font, fenced code in monospace on a darker panel. Long answers
+/// scroll (without closing the notch); copy puts the whole notice on the clipboard, close clears it in Nova.
+private struct NovaToastCard: View {
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    let text: String
+    let accent: Color
+    let scrollGestureToken: UUID
+    let dismiss: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(Self.segments(of: text).enumerated()), id: \.offset) { _, segment in
+                        if segment.isCode {
+                            Text(segment.text)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.3)))
+                        } else {
+                            Text(segment.text)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .textSelection(.enabled)
+                .padding(.trailing, 44)
+                .padding(8)
+            }
+            .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
+            HStack(spacing: 2) {
+                cardButton("Copy", icon: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                cardButton("Close", icon: "xmark", action: dismiss)
+            }
+            .padding(4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accent.opacity(0.25), lineWidth: 1))
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Nova notice")
+    }
+
+    private func cardButton(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(accent.opacity(0.14)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    /// Splits on Markdown code fences; the language tag after an opening fence is dropped.
+    static func segments(of text: String) -> [(text: String, isCode: Bool)] {
+        text.components(separatedBy: "```").enumerated().compactMap { index, part in
+            let isCode = index % 2 == 1
+            var body = part
+            if isCode, let newline = body.firstIndex(of: "\n"), !body[..<newline].contains(" ") {
+                body = String(body[body.index(after: newline)...])
+            }
+            body = body.trimmingCharacters(in: .newlines)
+            return body.isEmpty ? nil : (body, isCode)
+        }
     }
 }
 

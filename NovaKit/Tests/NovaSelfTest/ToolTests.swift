@@ -559,6 +559,8 @@ struct ToolTests {
         await model.answerAsk(12, "write a python function to reverse words") // offline: the local model answers
         check(calls.contains(["verdict", "12", "take"]) && calls.last == ["speak", "This reverses the words. The code's on screen."])
         check(model.toast == code) // the code is shown, never spoken or run
+        model.dismissToast()
+        check(model.toast == nil) // the notch's close button clears it at once
         fake.reply = ModelReply()
         await model.answerAsk(10, "what's running") // a Mac command still runs
         check(calls.last == ["speak", "Open: Google Chrome, Safari."])

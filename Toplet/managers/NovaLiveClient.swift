@@ -9,6 +9,8 @@ struct NovaFrame: Decodable, Equatable {
     var phase: String
     var headline: String
     var status: String?
+    /// Nova's notice (an offline answer, code included, or an approval question). Missing from older Nova builds.
+    var toast: String?
     var emotion: String
     var intensity: Double
     var accent: [Double]
@@ -30,7 +32,7 @@ struct NovaFrame: Decodable, Equatable {
 
 /// What the notch can ask Nova to do. The raw value is the line sent over the socket.
 enum NovaCommand: String {
-    case voice, mute, details
+    case voice, mute, details, dismiss
 }
 
 /// Listens to Nova on `~/Library/Application Support/Nova/live.sock` and keeps the latest frame. It
