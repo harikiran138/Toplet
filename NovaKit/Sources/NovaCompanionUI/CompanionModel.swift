@@ -662,7 +662,11 @@ public final class CompanionModel: ObservableObject {
         case "app.quit": what = "Quit \(call.args["name"] ?? "that app")"
         case "shortcut.run": what = "Run your \(call.args["name"] ?? "") Shortcut"
         case "clipboard.read": what = "Read your clipboard out loud"
-        case "clipboard.write": what = "Replace what's on your clipboard"
+        case "clipboard.write":
+            let text = call.args["text"] ?? ""
+            let words = text.split(separator: " ")
+            let start = words.prefix(6).joined(separator: " ") + (words.count > 6 ? "…" : "")
+            what = "Replace your clipboard with “\(start)”"
         default: what = NovaTools.tool(named: call.tool)?.summary ?? call.tool
         }
         return "\(what)? Say yes to go ahead."
@@ -679,7 +683,8 @@ public final class CompanionModel: ObservableObject {
             return
         }
         let result = await NovaToolRunner.run(pending.call.tool, pending.call.args, on: mac) { _, tier in tier == .sensitive }
-        show(toast: result.say, for: 4)
+        // what the clipboard held is spoken, never left on screen
+        show(toast: pending.call.tool == "clipboard.read" && result.ok ? "Read your clipboard (\(result.say.count) characters)." : result.say, for: 4)
         await parlar.speak(result.say)
     }
 

@@ -114,7 +114,7 @@ public enum NovaTools {
         switch call.tool {
         case "app.quit", "app.focus":
             guard let app = running(call.args["name"], on: mac) else { return nil }
-            return ToolCall(call.tool, ["name": app.name])
+            return ToolCall(call.tool, ["name": app.name, "bundleID": app.bundleID])
         case "shortcut.run":
             guard let spoken = call.args["name"], let name = AppMatch.best(spoken, in: await shortcutNames(on: mac)) else { return nil }
             return ToolCall(call.tool, ["name": name])

@@ -51,6 +51,11 @@ struct QuitApp: NovaTool {
     let tier = VoicePermission.Tier.sensitive
 
     func run(_ args: [String: String], on mac: MacSystem) async -> ToolResult {
+        // an approved quit carries the exact app (bundle ID) that was read back: only that one, if still open
+        if let id = args["bundleID"] {
+            guard let app = mac.runningApps().first(where: { $0.bundleID == id }) else { return .failed("That app isn't open any more.") }
+            return mac.quit(bundleID: id) ? .done("Asked \(app.name) to quit.") : .failed("\(app.name) didn't quit.")
+        }
         guard let app = running(args["name"], on: mac) else { return .failed("That app isn't open.") }
         return mac.quit(bundleID: app.bundleID) ? .done("Asked \(app.name) to quit.") : .failed("\(app.name) didn't quit.")
     }

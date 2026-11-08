@@ -243,8 +243,13 @@ struct ToolTests {
         await model.answerAsk(41, "yes but wait") // a conditional yes is not a yes
         check(calls.contains(["verdict", "41", "take"]) && calls.last == ["speak", "Okay, I won't."] && mac.quit.isEmpty)
         await model.answerAsk(42, "close safari")
+        check(model.pendingApproval?.call.args["bundleID"] == "com.apple.Safari") // the exact app, not a name to match later
         await model.answerAsk(43, "yes go ahead")
         check(mac.quit == ["com.apple.Safari"] && calls.last == ["speak", "Asked Safari to quit."])
+        check(CompanionModel.approvalQuestion(ToolCall("clipboard.write", ["text": "my new home address is twelve main street"]))
+            == "Replace your clipboard with “my new home address is twelve…”? Say yes to go ahead.")
+        let gone = await QuitApp().run(["name": "Safari", "bundleID": "com.example.gone"], on: mac)
+        check(gone.say == "That app isn't open any more." && mac.quit.count == 1) // approved app closed meanwhile: nothing else quits
         await model.answerAsk(44, "close safari")
         await model.answerAsk(45, "please look at the failing tests in the payment module") // a new request cancels it
         check(model.pendingApproval == nil && mac.quit.count == 1)
