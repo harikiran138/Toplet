@@ -46,6 +46,21 @@ public actor SecondBrain {
 
     public func setApps(_ apps: [String]) { phrases = ToolPhrase.sentences(apps: apps) }
 
+    /// Taking a turn from Claude needs more confidence than answering one Claude never got: the
+    /// benchmark's real commands scored 0.59–0.87 and off-topic ones at most 0.44.
+    public var takeThreshold = 0.62
+
+    /// The quick question parlar's gate asks: is this a safe Mac command the router is sure of?
+    /// Router only (no chat model), so it answers in tens of milliseconds once warm.
+    public func claims(_ text: String) async -> Bool {
+        if let call = phrases[ToolPhrase.key(text)] { return NovaTools.tier(of: call.tool) == .safe }
+        guard let (tool, score) = try? await route(text), let tool, score >= takeThreshold else { return false }
+        return NovaTools.tier(of: tool) == .safe
+    }
+
+    /// Build the example index now (loads the embedding model), so the first ask is fast.
+    public func warm() async { if index == nil { index = try? await models.embed(examples.map(\.phrase)) } }
+
     public func decide(_ text: String) async -> BrainDecision {
         if let call = phrases[ToolPhrase.key(text)] { return BrainDecision(call: call, say: "", step: .phrase) }
         do {

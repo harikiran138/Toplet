@@ -33,6 +33,8 @@ struct ParlarEventTests {
         check(ParlarEvent.decode(line: #"{"ui":"notice","text":"mic overloaded"}"#) == .notice("mic overloaded"))
         check(ParlarEvent.decode(line: #"{"ui":"local","text":"open safari"}"#) == .local("open safari"))
         check(ParlarEvent.decode(line: #"{"ui":"unclaimed","text":"turn it down"}"#) == .unclaimed("turn it down"))
+        check(ParlarEvent.decode(line: #"{"ui":"ask","id":7,"text":"turn it down"}"#) == .ask(id: 7, text: "turn it down"))
+        check(ParlarEvent.decode(line: #"{"ui":"ask","text":"no id"}"#) == .unknown("ask"))
         let caption = ParlarEvent.decode(line: #"{"ui":"caption","who":"user","text":"hi","partial":true}"#)
         check(caption == .caption(Caption(who: "user", text: "hi", session: nil, partial: true, call: nil)))
     }

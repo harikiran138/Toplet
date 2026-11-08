@@ -50,6 +50,7 @@ struct ToolTests {
         phrasesAreExactAndSafeOnly()
         await localTurnsRunTheToolAndSpeak()
         await unclaimedTurnsGoToTheBrain()
+        await theGateTakesOnlySureSafeCommands()
     }
 
     func tiersAreDeclaredAndUnknownIsCritical() {
@@ -156,8 +157,9 @@ struct ToolTests {
         model.mac = mac
         model.localSentencesFile = FileManager.default.temporaryDirectory.appendingPathComponent("nova-local-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: model.localSentencesFile) }
+        model.brain = SecondBrain(models: FakeModels()) // never the real Ollama in a self-test
         await model.refreshToolPhrases()
-        check(calls.last == ["local", model.localSentencesFile.path])
+        check(calls.suffix(2) == [["local", model.localSentencesFile.path], ["gate", "400"]])
         let written = (try? String(contentsOf: model.localSentencesFile, encoding: .utf8)) ?? ""
         check(written.contains("open safari\n") && written.contains("volume 30"))
         let attrs = try? FileManager.default.attributesOfItem(atPath: model.localSentencesFile.path)
@@ -192,5 +194,26 @@ struct ToolTests {
         check(mac.quit.isEmpty && calls.last?.last?.contains("needs your OK") == true) // risky: declined, not run
         await model.answerWithBrain("what is the capital of france")
         check(calls.last?.last?.contains("Claude") == true)
+    }
+
+    @MainActor func theGateTakesOnlySureSafeCommands() async {
+        var calls: [[String]] = []
+        let parlar = ParlarClient(pathOverride: { "/nonexistent" })
+        parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
+        let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
+        let mac = FakeMac()
+        model.mac = mac
+        let fake = FakeModels()
+        model.brain = SecondBrain(models: fake)
+        await model.answerAsk(3, "what's running")
+        check(calls.contains(["verdict", "3", "take"]) && calls.last == ["speak", "Open: Google Chrome, Safari."])
+        await model.answerAsk(4, "close safari") // sure, but not safe: Claude keeps it
+        check(calls.last == ["verdict", "4", "pass"] && mac.quit.isEmpty)
+        await model.answerAsk(5, "what is the capital of france") // not a Mac command
+        check(calls.last == ["verdict", "5", "pass"])
+        fake.failing = true
+        model.brain = SecondBrain(models: fake)
+        await model.answerAsk(6, "what's running") // brain down: pass, never guess
+        check(calls.last == ["verdict", "6", "pass"])
     }
 }

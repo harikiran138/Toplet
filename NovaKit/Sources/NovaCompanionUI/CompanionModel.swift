@@ -290,6 +290,10 @@ public final class CompanionModel: ObservableObject {
             Task { await answerWithBrain(text) }
             return
         }
+        if case let .ask(id, text) = event {
+            Task { await answerAsk(id, text) }
+            return
+        }
         guard case let .caption(c) = event, c.who == "user", !c.partial else { return }
         let id = events.captured(text: c.text, at: at)
         #if NOVA_FAULTS
@@ -530,8 +534,12 @@ public final class CompanionModel: ObservableObject {
         guard !isReadOnly else { return }
         let apps = Array(mac.installedApps().keys)
         toolPhrases = ToolPhrase.sentences(apps: apps)
-        await brain?.setApps(apps)
         await parlar.setLocalSentences(toolPhrases.keys.sorted(), file: localSentencesFile)
+        // the gate: parlar asks about short turns first; a warm router answers them in time
+        let brain = ensureBrain()
+        await brain.setApps(apps)
+        await brain.warm()
+        await parlar.setGate(ms: Self.gateHoldMs)
     }
 
     /// The local second brain (Ollama), made on first use; the self-tests set a fake one.
@@ -541,9 +549,7 @@ public final class CompanionModel: ObservableObject {
     /// Risky tools still need an approval voice doesn't have yet, so they are declined here.
     func answerWithBrain(_ text: String) async {
         guard !isReadOnly, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if brain == nil { brain = SecondBrain(models: OllamaModels(), apps: Array(mac.installedApps().keys)) }
-        guard let brain else { return }
-        let decision = await brain.decide(text)
+        let decision = await ensureBrain().decide(text)
         guard let call = decision.call else {
             show(toast: decision.say, for: 4)
             await parlar.speak(decision.say)
@@ -558,6 +564,29 @@ public final class CompanionModel: ObservableObject {
         let result = await NovaToolRunner.run(call.tool, call.args, on: mac) { _, _ in false }
         show(toast: result.say, for: 4)
         await parlar.speak(result.say)
+    }
+
+    /// How long parlar holds a short turn for Nova's verdict; Nova answers well inside it or passes.
+    static let gateHoldMs = 400
+
+    /// parlar's gate: take a short turn only when the router is sure it's a safe Mac command, and
+    /// only if that was decided in time; otherwise Claude gets it as before. Taking it means Nova
+    /// alone acts, since parlar never delivers a taken turn.
+    func answerAsk(_ id: UInt64, _ text: String) async {
+        guard !isReadOnly else { return }
+        let brain = ensureBrain()
+        let start = Date()
+        let sure = await brain.claims(text)
+        let inTime = Date().timeIntervalSince(start) * 1000 < Double(Self.gateHoldMs) * 0.8
+        await parlar.verdict(id, take: sure && inTime)
+        if sure && inTime { await answerWithBrain(text) }
+    }
+
+    private func ensureBrain() -> SecondBrain {
+        if let brain { return brain }
+        let made = SecondBrain(models: OllamaModels(), apps: Array(mac.installedApps().keys))
+        brain = made
+        return made
     }
 
     /// A turn parlar gave to Nova instead of Claude: run the tool and say what happened. Only safe

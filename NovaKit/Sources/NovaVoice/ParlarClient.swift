@@ -125,6 +125,10 @@ public final class ParlarClient: ObservableObject {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         return await ctl(["local", file.path]).ok
     }
+    /// Ask about short turns before Claude gets them, holding each up to `ms` (0 turns it off).
+    public func setGate(ms: Int) async { await ctl(["gate", "\(ms)"]) }
+    /// Answer a gate ask: take the turn (Nova handles it) or pass it on to Claude.
+    public func verdict(_ id: UInt64, take: Bool) async { await ctl(["verdict", "\(id)", take ? "take" : "pass"]) }
     /// Say a line out loud outside any session: the answer to a local command.
     public func speak(_ text: String) async { await ctl(["speak", text]) }
     public func focus(_ session: String) async { await ctl(["focus", session]); await refreshState() }

@@ -88,6 +88,8 @@ public enum ParlarEvent: Equatable, Sendable {
     case local(String)
     /// A turn no session took (none running or focused): Nova's second brain may answer it.
     case unclaimed(String)
+    /// parlar's gate asks whether Nova takes this short turn before Claude gets it (`parlar ctl verdict`).
+    case ask(id: UInt64, text: String)
     case unknown(String)
 
     private struct Raw: Decodable {
@@ -107,6 +109,7 @@ public enum ParlarEvent: Equatable, Sendable {
         var awake: Bool?
         var on: Bool?
         var phrase: String?
+        var id: UInt64?
     }
 
     /// Decodes one JSON line; nil for a line that is not JSON at all.
@@ -125,6 +128,7 @@ public enum ParlarEvent: Equatable, Sendable {
         case "wake_gate": return .wakeGate(on: raw.on ?? true, phrase: raw.phrase ?? "")
         case "local": return .local(raw.text ?? "")
         case "unclaimed": return .unclaimed(raw.text ?? "")
+        case "ask": return raw.id.map { .ask(id: $0, text: raw.text ?? "") } ?? .unknown("ask")
         default: return .unknown(raw.ui)
         }
     }
