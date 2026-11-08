@@ -55,7 +55,13 @@ def signing_identity():
                              capture_output=True, text=True, check=False).stdout
     except OSError:
         return '-'
-    return LOCAL_IDENTITY if '"%s"' % LOCAL_IDENTITY in out else '-'
+    # Sign by the valid identity's SHA-1, not its name: a leftover untrusted certificate with the same
+    # name makes codesign refuse the name as ambiguous.
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and line.rstrip().endswith('"%s"' % LOCAL_IDENTITY):
+            return parts[1]
+    return '-'
 
 
 def make_info_plist():
