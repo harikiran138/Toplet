@@ -16,6 +16,16 @@ final class FakeModels: LocalModels, @unchecked Sendable {
         ("volume.get", ["what's the volume", "volume level", "loud", "how loud"]),
         ("shortcuts.list", ["list my shortcuts", "shortcuts do i"]),
         ("shortcut.run", ["shortcut"]),
+        ("battery.status", ["battery"]),
+        ("wifi.status", ["wifi", "online"]),
+        ("timer.start", ["timer for", "countdown for"]),
+        ("timer.cancel", ["stop the timer", "cancel my countdown", "turn off the timer"]),
+        ("timer.list", ["left on"]),
+        ("link.open", ["dot com", ".com", "website"]),
+        ("web.search", ["search for", "google", "look up"]),
+        ("music.control", ["song", "music", "track", "playback"]),
+        ("focus.set", ["disturb", "notifications", "focus mode"]),
+        ("clock.now", ["what time", "date today", "what day"]),
     ]
 
     func embed(_ texts: [String]) async throws -> [[Double]] {
@@ -38,6 +48,7 @@ final class FakeModels: LocalModels, @unchecked Sendable {
 
 struct BrainTests {
     func run() async {
+        everyExampleHitsAnAxis()
         await phrasesNeedNoModel()
         await routerPicksAndFillsArguments()
         await unknownAndBrokenAreDeclined()
@@ -80,6 +91,15 @@ struct BrainTests {
         models.failing = true
         let down = await SecondBrain(models: models).decide("open chrome please now")
         check(down.call == nil && down.say.contains("isn't available"))
+    }
+
+    /// The fake embeds an example with no keyword like off-topic text; keep every example on an axis.
+    func everyExampleHitsAnAxis() {
+        for list in SecondBrain.examples.values {
+            for phrase in list { check(FakeModels.axes.contains { _, words in words.contains { phrase.lowercased().contains($0) } }) }
+        }
+        check(Set(SecondBrain.specs.map(\.tool)) == Set(SecondBrain.examples.keys)) // every offered tool has examples
+        check(SecondBrain.specs.allSatisfy { NovaTools.tool(named: $0.tool) != nil }) // and is a real tool
     }
 
     func cosineIsSane() {

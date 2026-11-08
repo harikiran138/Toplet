@@ -48,7 +48,7 @@ public actor SecondBrain {
 
     /// Taking a turn from Claude needs more confidence than answering one Claude never got: the
     /// benchmark's real commands scored 0.59–0.87 and off-topic ones at most 0.44.
-    public var takeThreshold = 0.62
+    public var takeThreshold = 0.65
 
     /// The quick question parlar's gate asks: is this a safe Mac command the router is sure of?
     /// Router only (no chat model), so it answers in tens of milliseconds once warm.
@@ -120,6 +120,16 @@ public actor SecondBrain {
         ToolSpec(tool: "volume.get", description: "Say the output volume"),
         ToolSpec(tool: "shortcuts.list", description: "Say which Shortcuts there are"),
         ToolSpec(tool: "shortcut.run", description: "Run one of the user's Shortcuts", params: ["name": "string"]),
+        ToolSpec(tool: "battery.status", description: "Say the battery level"),
+        ToolSpec(tool: "wifi.status", description: "Say whether Wi-Fi is on"),
+        ToolSpec(tool: "timer.start", description: "Start a countdown timer", params: ["minutes": "number"]),
+        ToolSpec(tool: "timer.cancel", description: "Stop all timers"),
+        ToolSpec(tool: "timer.list", description: "Say how long is left on the timers"),
+        ToolSpec(tool: "link.open", description: "Open a website", params: ["url": "string"]),
+        ToolSpec(tool: "web.search", description: "Search the web", params: ["query": "string"]),
+        ToolSpec(tool: "music.control", description: "Music: play, pause, next or previous", params: ["action": "string"]),
+        ToolSpec(tool: "focus.set", description: "Turn Do Not Disturb on or off", params: ["on": "boolean"]),
+        ToolSpec(tool: "clock.now", description: "Say the time and date"),
     ]
 
     /// Example phrases per tool. The benchmark's test commands are deliberately not among them.
@@ -133,5 +143,17 @@ public actor SecondBrain {
         "volume.get": ["what's the volume", "what is the volume level", "is the sound loud"],
         "shortcuts.list": ["list my shortcuts", "what shortcuts do i have"],
         "shortcut.run": ["run the work shortcut", "do my office shortcut", "start the focus shortcut"],
+        "battery.status": ["how much battery is left", "is my battery low", "what's the battery at"],
+        "wifi.status": ["is the wifi working", "which wifi am i on", "am i online"],
+        // no "remind me…": reminders are Claude's until a reminder tool exists
+        "timer.start": ["set a timer for five minutes", "start a countdown for an hour",
+                        "timer for 20 minutes for the pasta"],
+        "timer.cancel": ["stop the timer", "cancel my countdown", "turn off the timer"],
+        "timer.list": ["how long is left on the timer", "how much time is left on my countdown"],
+        "link.open": ["open youtube dot com", "go to github.com", "open the website apple.com"],
+        "web.search": ["search for cheap flights to delhi", "google the weather in hyderabad", "look up how tall is mount everest"],
+        "music.control": ["pause the song", "play some music", "skip to the next track", "go back a song", "resume playback"],
+        "focus.set": ["turn on do not disturb", "silence notifications", "stop disturbing me", "turn off focus mode"],
+        "clock.now": ["what time is it", "what's the date today", "what day is it"],
     ]
 }

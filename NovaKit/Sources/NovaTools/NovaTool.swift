@@ -60,6 +60,30 @@ public protocol MacSystem: Sendable {
     func run(_ executable: URL, _ args: [String]) async -> ProcessRunner.Result
     func clipboard() -> String?
     func setClipboard(_ text: String) -> Bool
+    /// Open an http(s) link in the default browser.
+    func open(url: URL) async -> Bool
+    /// Press a system media key, as the keyboard's play/next/previous keys do: any player answers.
+    func press(_ key: MediaKey) -> Bool
+    /// Start a countdown that says `label` when it ends; false if it couldn't start.
+    func startTimer(seconds: Int, label: String) -> Bool
+    /// Stop every running countdown; how many there were.
+    func cancelTimers() -> Int
+    /// Running countdowns, soonest first: what they're for and the seconds left.
+    func timers() -> [(label: String, secondsLeft: Int)]
+}
+
+/// The keyboard's media keys (NX_KEYTYPE_PLAY, _NEXT, _PREVIOUS).
+public enum MediaKey: Int, Sendable {
+    case playPause = 16, next = 17, previous = 18
+}
+
+// A host that hosts only the first slice keeps compiling: these answer "can't" until it adds them.
+extension MacSystem {
+    public func open(url: URL) async -> Bool { false }
+    public func press(_ key: MediaKey) -> Bool { false }
+    public func startTimer(seconds: Int, label: String) -> Bool { false }
+    public func cancelTimers() -> Int { 0 }
+    public func timers() -> [(label: String, secondsLeft: Int)] { [] }
 }
 
 /// The tools and their tiers.
@@ -69,6 +93,12 @@ public enum NovaTools {
         ListShortcuts(), RunShortcut(),
         GetVolume(), SetVolume(),
         ReadClipboard(), WriteClipboard(),
+        BatteryStatus(), WifiStatus(),
+        StartTimer(), CancelTimers(), ListTimers(),
+        OpenLink(), WebSearch(),
+        MusicControl(),
+        FocusMode(),
+        ClockNow(),
     ]
 
     public static func tool(named name: String) -> (any NovaTool)? {

@@ -2,7 +2,7 @@
 import PackageDescription
 
 // NovaKit: Nova's modules as libraries, so Toplet runs Nova itself instead of talking to a separate Nova.app.
-// Copied from the Nova repo at 9432a12, kept in step with Nova 0e4fbc6 (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md, step 1); the menu bar app
+// Copied from the Nova repo at 9432a12, kept in step with Nova 82e4bc9 (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md, step 1); the menu bar app
 // (NovaApp) was left behind. Each module has one job. They stay separate Swift modules because Toplet compiles
 // all of Toplet/ into one module, where Nova's ProcessRunner and transcript types would clash with the agents layer.
 // Language mode 5 keeps the AppKit/Process code free of Sendable noise; shared state lives on the main actor.

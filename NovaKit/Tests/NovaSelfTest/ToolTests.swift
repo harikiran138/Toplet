@@ -16,6 +16,9 @@ final class FakeMac: MacSystem, @unchecked Sendable {
     var volume = "42"
     var pasteboard: String? = "copied text"
     var opened: [URL] = [], activated: [String] = [], quit: [String] = [], commands: [[String]] = []
+    var links: [URL] = [], keys: [MediaKey] = [], countdowns: [(label: String, secondsLeft: Int)] = []
+    var battery = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t82%; discharging; 3:10 remaining present: true\n"
+    var wifiPower = "Wi-Fi Power (en0): On\n", wifiNetwork = "Current Wi-Fi Network: Home\n"
 
     func runningApps() -> [AppInfo] { apps }
     func installedApps() -> [String: URL] { installed }
@@ -25,11 +28,19 @@ final class FakeMac: MacSystem, @unchecked Sendable {
     func run(_ executable: URL, _ args: [String]) async -> ProcessRunner.Result {
         commands.append([executable.path] + args)
         if args == ["list"] { return .init(ok: true, out: shortcuts, err: "") }
+        if args == ["-g", "batt"] { return .init(ok: true, out: battery, err: "") }
+        if args == ["-getairportpower", "en0"] { return .init(ok: true, out: wifiPower, err: "") }
+        if args == ["-getairportnetwork", "en0"] { return .init(ok: true, out: wifiNetwork, err: "") }
         if args.first == "-e", args[1].hasPrefix("output volume") { return .init(ok: true, out: volume + "\n", err: "") }
         return .init(ok: true, out: "", err: "")
     }
     func clipboard() -> String? { pasteboard }
     func setClipboard(_ text: String) -> Bool { pasteboard = text; return true }
+    func open(url: URL) async -> Bool { links.append(url); return true }
+    func press(_ key: MediaKey) -> Bool { keys.append(key); return true }
+    func startTimer(seconds: Int, label: String) -> Bool { countdowns.append((label, seconds)); return true }
+    func cancelTimers() -> Int { defer { countdowns = [] }; return countdowns.count }
+    func timers() -> [(label: String, secondsLeft: Int)] { countdowns }
 }
 
 /// A tool that forgot to declare its tier.
@@ -51,6 +62,8 @@ struct ToolTests {
         await localTurnsRunTheToolAndSpeak()
         await unclaimedTurnsGoToTheBrain()
         await theGateTakesOnlySureSafeCommands()
+        await everydayToolsReadAndActSafely()
+        await timersCountDownAndFire()
     }
 
     func tiersAreDeclaredAndUnknownIsCritical() {
@@ -219,9 +232,99 @@ struct ToolTests {
         check(calls.last == ["verdict", "4", "pass"] && mac.quit.isEmpty)
         await model.answerAsk(5, "what is the capital of france") // not a Mac command
         check(calls.last == ["verdict", "5", "pass"])
+        fake.reply = ModelReply(function: "volume_set", args: [:]) // taken, but the model can't fill the level
+        await model.answerAsk(7, "make it louder")
+        check(calls.contains(["verdict", "7", "take"]) && calls.last == ["hear", "make it louder"]) // back to Claude, never lost
         fake.failing = true
         model.brain = SecondBrain(models: fake)
         await model.answerAsk(6, "what's running") // brain down: pass, never guess
         check(calls.last == ["verdict", "6", "pass"])
     }
+
+    func everydayToolsReadAndActSafely() async {
+        let mac = FakeMac()
+        let bat = await BatteryStatus().run([:], on: mac)
+        check(bat.say == "Battery at 82%, on battery power.")
+        mac.battery = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining present: true\n"
+        let full = await BatteryStatus().run([:], on: mac)
+        check(full.say == "Battery at 100%, fully charged.")
+        mac.battery = "Now drawing from 'AC Power'\n"
+        let none = await BatteryStatus().run([:], on: mac)
+        check(none.ok == false) // a desktop Mac: no battery line
+        let wifi = await WifiStatus().run([:], on: mac)
+        check(wifi.say == "Wi-Fi is on, connected to Home.")
+        mac.wifiNetwork = "You are not associated with an AirPort network.\n"
+        let hidden = await WifiStatus().run([:], on: mac)
+        check(hidden.say == "Wi-Fi is on.")
+        mac.wifiPower = "Wi-Fi Power (en0): Off\n"
+        let off = await WifiStatus().run([:], on: mac)
+        check(off.say == "Wi-Fi is off.")
+
+        check(OpenLink.webURL("youtube dot com")?.absoluteString == "https://youtube.com")
+        check(OpenLink.webURL("https://github.com/x")?.host == "github.com")
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "facetime://123", "hello", "", ".com"] {
+            check(OpenLink.webURL(bad) == nil)
+        }
+        let opened = await OpenLink().run(["url": "apple.com"], on: mac)
+        check(opened.say == "Opened apple.com." && mac.links.last?.absoluteString == "https://apple.com")
+        let search = await WebSearch().run(["query": "weather in hyderabad & delhi"], on: mac)
+        check(search.ok && mac.links.last?.absoluteString == "https://duckduckgo.com/?q=weather%20in%20hyderabad%20%26%20delhi")
+
+        let pause = await MusicControl().run(["action": "pause"], on: mac)
+        let next = await MusicControl().run(["action": "next"], on: mac)
+        let odd = await MusicControl().run(["action": "delete library"], on: mac)
+        check(pause.say == "Paused." && next.say == "Next track." && odd.ok == false && mac.keys == [.playPause, .next])
+
+        let noShortcut = await FocusMode().run(["on": "true"], on: mac)
+        check(noShortcut.ok == false && noShortcut.say.contains("Nova Focus On"))
+        mac.shortcuts += "Nova Focus On\n"
+        let dnd = await FocusMode().run(["on": "true"], on: mac)
+        check(dnd.say == "Do Not Disturb is on." && mac.commands.last == ["/usr/bin/shortcuts", "run", "Nova Focus On"])
+
+        check(NovaTools.all.allSatisfy { NovaTools.tool(named: $0.name) != nil })
+        for t in ["battery.status", "wifi.status", "timer.start", "timer.cancel", "timer.list", "link.open", "web.search", "music.control", "focus.set"] {
+            check(NovaTools.tier(of: t) == .safe)
+        }
+        ClockNow.now = { Date(timeIntervalSince1970: 1_794_000_000) }
+        let clock = await ClockNow().run([:], on: mac)
+        check(clock.ok && clock.say.hasPrefix("It's ") && clock.say.contains(" AM, ") || clock.say.contains(" PM, "))
+        let p = ToolPhrase.sentences(apps: [])
+        check(p["set a timer for 10 minutes"] == ToolCall("timer.start", ["minutes": "10"]) && p["set a 1 minute timer"] != nil)
+        check(p["pause"] == nil && p["pause the music"] == ToolCall("music.control", ["action": "pause"]))
+        check(p["turn on do not disturb"] == ToolCall("focus.set", ["on": "true"]) && p["whats my battery"] == ToolCall("battery.status"))
+    }
+
+    func timersCountDownAndFire() async {
+        let mac = FakeMac()
+        let set = await StartTimer().run(["minutes": "1.5", "label": "pasta"], on: mac)
+        check(set.say == "Timer set for 1 minute 30 seconds." && mac.countdowns.first?.secondsLeft == 90)
+        for bad in ["0", "-3", "2000", "ten"] {
+            let r = await StartTimer().run(["minutes": bad], on: mac)
+            check(r.ok == false)
+        }
+        let left = await ListTimers().run([:], on: mac)
+        check(left.say == "1 minute 30 seconds left on pasta.")
+        let stopped = await CancelTimers().run([:], on: mac)
+        let none = await CancelTimers().run([:], on: mac)
+        check(stopped.say == "Timer stopped." && none.say == "There's no timer running.")
+        check(StartTimer.spoken(3600) == "1 hour" && StartTimer.spoken(5400) == "1 hour 30 minutes")
+
+        // the real countdown keeper: fires once with its label, and cancel stops the rest
+        let center = TimerCenter()
+        let fired = Fired()
+        center.onFire = { label in fired.add(label) }
+        check(center.start(seconds: 1, label: "tea") && center.start(seconds: 60, label: "laundry"))
+        check(center.start(seconds: 0, label: "x") == false && center.start(seconds: 100_000, label: "x") == false)
+        check(center.running().map(\.label) == ["tea", "laundry"])
+        try? await Task.sleep(nanoseconds: 1_400_000_000)
+        check(fired.labels == ["tea"] && center.running().map(\.label) == ["laundry"])
+        check(center.cancelAll() == 1 && center.running().isEmpty)
+    }
+}
+
+final class Fired: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [String] = []
+    func add(_ s: String) { lock.lock(); all.append(s); lock.unlock() }
+    var labels: [String] { lock.lock(); defer { lock.unlock() }; return all }
 }

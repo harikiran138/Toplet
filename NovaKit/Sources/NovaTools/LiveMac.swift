@@ -8,7 +8,12 @@ public struct LiveMac: MacSystem, @unchecked Sendable {
     static let appFolders = ["/Applications", "/Applications/Utilities", "/System/Applications",
                              "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
 
-    public init() {}
+    /// The countdowns this Mac runs; the host sets `onFire` to say when one ends.
+    public let timerCenter: TimerCenter
+
+    public init(timers: TimerCenter = TimerCenter()) {
+        timerCenter = timers
+    }
 
     public func runningApps() -> [AppInfo] {
         NSWorkspace.shared.runningApplications
@@ -59,4 +64,28 @@ public struct LiveMac: MacSystem, @unchecked Sendable {
         NSPasteboard.general.clearContents()
         return NSPasteboard.general.setString(text, forType: .string)
     }
+
+    public func open(url: URL) async -> Bool {
+        guard ["http", "https"].contains(url.scheme ?? "") else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+
+    /// A real media-key press (system-defined event, subtype 8), not an AppleScript key code, so
+    /// whichever player owns Now Playing answers. Posting events needs Accessibility, which the
+    /// host app holds.
+    public func press(_ key: MediaKey) -> Bool {
+        func post(down: Bool) -> Bool {
+            let flags = NSEvent.ModifierFlags(rawValue: down ? 0xA00 : 0xB00)
+            let data1 = (key.rawValue << 16) | ((down ? 0xA : 0xB) << 8)
+            guard let event = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: flags, timestamp: 0,
+                                                 windowNumber: 0, context: nil, subtype: 8, data1: data1, data2: -1)?.cgEvent else { return false }
+            event.post(tap: .cghidEventTap)
+            return true
+        }
+        return post(down: true) && post(down: false)
+    }
+
+    public func startTimer(seconds: Int, label: String) -> Bool { timerCenter.start(seconds: seconds, label: label) }
+    public func cancelTimers() -> Int { timerCenter.cancelAll() }
+    public func timers() -> [(label: String, secondsLeft: Int)] { timerCenter.running() }
 }

@@ -532,6 +532,7 @@ public final class CompanionModel: ObservableObject {
     /// list in memory only, so NovaApp sends it again every few minutes and after parlard restarts.
     public func refreshToolPhrases() async {
         guard !isReadOnly else { return }
+        wireTimers()
         let apps = Array(mac.installedApps().keys)
         toolPhrases = ToolPhrase.sentences(apps: apps)
         await parlar.setLocalSentences(toolPhrases.keys.sorted(), file: localSentencesFile)
@@ -547,9 +548,15 @@ public final class CompanionModel: ObservableObject {
 
     /// A turn no Claude session took: the second brain picks a safe Mac tool, or says it can't.
     /// Risky tools still need an approval voice doesn't have yet, so they are declined here.
-    func answerWithBrain(_ text: String) async {
+    /// `claudeIsThere`: the turn was taken from Claude by the gate, so one the brain can't finish
+    /// goes back to Claude (as if spoken again) instead of being lost.
+    func answerWithBrain(_ text: String, claudeIsThere: Bool = false) async {
         guard !isReadOnly, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let decision = await ensureBrain().decide(text)
+        if claudeIsThere, decision.call.map({ NovaTools.tier(of: $0.tool) != .safe }) ?? true {
+            _ = await parlar.send(text: text)
+            return
+        }
         guard let call = decision.call else {
             show(toast: decision.say, for: 4)
             await parlar.speak(decision.say)
@@ -566,6 +573,20 @@ public final class CompanionModel: ObservableObject {
         await parlar.speak(result.say)
     }
 
+    /// A timer that ends is said out loud and shown, whatever started it (a phrase, the brain).
+    func wireTimers() {
+        guard let live = mac as? LiveMac, live.timerCenter.onFire == nil else { return }
+        live.timerCenter.onFire = { [weak self] label in
+            Task { @MainActor in self?.timerFinished(label) }
+        }
+    }
+
+    func timerFinished(_ label: String) {
+        let say = label == "Your timer" ? "Your timer is done." : "Time's up: \(label)."
+        show(toast: say, for: 8)
+        Task { await parlar.speak(say) }
+    }
+
     /// How long parlar holds a short turn for Nova's verdict; Nova answers well inside it or passes.
     static let gateHoldMs = 400
 
@@ -579,7 +600,7 @@ public final class CompanionModel: ObservableObject {
         let sure = await brain.claims(text)
         let inTime = Date().timeIntervalSince(start) * 1000 < Double(Self.gateHoldMs) * 0.8
         await parlar.verdict(id, take: sure && inTime)
-        if sure && inTime { await answerWithBrain(text) }
+        if sure && inTime { await answerWithBrain(text, claudeIsThere: true) }
     }
 
     private func ensureBrain() -> SecondBrain {

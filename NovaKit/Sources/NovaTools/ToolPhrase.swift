@@ -29,6 +29,21 @@ public enum ToolPhrase {
         "list my shortcuts": ToolCall("shortcuts.list"), "what shortcuts do i have": ToolCall("shortcuts.list"),
         "mute the sound": ToolCall("volume.set", ["level": "0"]), "mute the volume": ToolCall("volume.set", ["level": "0"]),
         "max volume": ToolCall("volume.set", ["level": "100"]), "full volume": ToolCall("volume.set", ["level": "100"]),
+        "whats my battery": ToolCall("battery.status"), "how much battery do i have": ToolCall("battery.status"),
+        "battery level": ToolCall("battery.status"), "is wifi on": ToolCall("wifi.status"), "wifi status": ToolCall("wifi.status"),
+        "am i connected to wifi": ToolCall("wifi.status"),
+        "pause the music": ToolCall("music.control", ["action": "pause"]), // never bare "pause": that may be meant for Claude
+        "play the music": ToolCall("music.control", ["action": "play"]), "play music": ToolCall("music.control", ["action": "play"]),
+        "resume the music": ToolCall("music.control", ["action": "play"]),
+        "next song": ToolCall("music.control", ["action": "next"]), "next track": ToolCall("music.control", ["action": "next"]),
+        "skip this song": ToolCall("music.control", ["action": "next"]),
+        "previous song": ToolCall("music.control", ["action": "previous"]), "previous track": ToolCall("music.control", ["action": "previous"]),
+        "stop the timer": ToolCall("timer.cancel"), "cancel the timer": ToolCall("timer.cancel"), "cancel my timers": ToolCall("timer.cancel"),
+        "how much time is left": ToolCall("timer.list"), "how long is left on my timer": ToolCall("timer.list"),
+        "turn on do not disturb": ToolCall("focus.set", ["on": "true"]), "do not disturb on": ToolCall("focus.set", ["on": "true"]),
+        "turn off do not disturb": ToolCall("focus.set", ["on": "false"]), "do not disturb off": ToolCall("focus.set", ["on": "false"]),
+        "what time is it": ToolCall("clock.now"), "whats the time": ToolCall("clock.now"), "whats the date": ToolCall("clock.now"),
+        "what day is it": ToolCall("clock.now"),
     ]
 
     /// Every sentence for these apps, keyed the way parlar compares them (`key`).
@@ -42,6 +57,13 @@ public enum ToolPhrase {
             out[key(sentence + " please")] = call
         }
         for (sentence, call) in fixed { add(sentence, call) }
+        for minutes in 1...120 {
+            let unit = minutes == 1 ? "minute" : "minutes"
+            for lead in ["set a timer for", "timer for", "start a timer for", "set a"] {
+                let tail = lead == "set a" ? "\(minutes) \(unit) timer" : "\(minutes) \(unit)"
+                add("\(lead) \(tail)", ToolCall("timer.start", ["minutes": "\(minutes)"]))
+            }
+        }
         for level in 0...100 {
             for lead in volumeLeads { add("\(lead) \(level)", ToolCall("volume.set", ["level": "\(level)"])) }
             add("volume \(level) percent", ToolCall("volume.set", ["level": "\(level)"]))
