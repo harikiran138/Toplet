@@ -123,7 +123,9 @@ struct OpenLink: NovaTool {
               url.user == nil, url.password == nil, url.port == nil,
               let host = url.host, host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."),
               !host.contains(":"), // an IPv6 literal
-              !host.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }), // an IPv4 literal
+              // the last label must be letters ("com", "in"): rules out every IPv4 spelling a browser
+              // accepts (127.0.0.1, 0x7f.1, 0177.0.0.1, 2130706433), which all end in digits
+              let tld = host.split(separator: ".").last, tld.count >= 2, tld.allSatisfy({ $0.isLetter && $0.isASCII }),
               !["localhost", "local", "internal", "lan", "home", "arpa"].contains(where: { host == $0 || host.hasSuffix("." + $0) })
         else { return nil }
         return url

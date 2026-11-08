@@ -261,10 +261,11 @@ struct ToolTests {
         check(off.say == "Wi-Fi is off.")
 
         check(OpenLink.webURL("youtube dot com")?.absoluteString == "https://youtube.com")
-        check(OpenLink.webURL("https://github.com/x")?.host == "github.com")
+        check(OpenLink.webURL("https://github.com/x")?.host == "github.com" && OpenLink.webURL("iitb.ac.in") != nil)
         for bad in ["file:///etc/passwd", "javascript:alert(1)", "facetime://123", "hello", "", ".com",
                     "http://192.168.1.1/admin", "localhost:8080", "http://127.0.0.1", "https://[::1]/", "printer.local",
-                    "https://user:pw@example.com", "https://example.com:8443", "router.home", "nas.lan", "1.1.1.1"] {
+                    "https://user:pw@example.com", "https://example.com:8443", "router.home", "nas.lan", "1.1.1.1",
+                    "0x7f.0.0.1", "0177.0.0.1", "127.1", "2130706433", "http://0x7f000001", "https://example.c0m"] {
             check(OpenLink.webURL(bad) == nil)
         }
         let opened = await OpenLink().run(["url": "apple.com"], on: mac)
