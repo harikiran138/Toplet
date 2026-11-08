@@ -48,6 +48,8 @@ public enum TranscriptEvent: Equatable, Sendable {
     case turnEnded(at: Date?)
     /// A tool call started (`started`) or finished, at transcript time: for the reply-time breakdown.
     case toolTimed(id: String, started: Bool, at: Date?)
+    /// Claude Code couldn't get an answer from the API (usage limit, network): its own error line.
+    case apiError(String)
 }
 
 /// One call to a plan tool: the desktop app's `update_plan`, or Claude Code's `TodoWrite`.
@@ -127,6 +129,11 @@ public enum TranscriptParser {
         guard type == "assistant" || type == "user",
               let message = object["message"] as? [String: Any],
               let content = message["content"] as? [[String: Any]] else { return events }
+        // Claude Code writes an API failure as an assistant line marked isApiErrorMessage
+        if type == "assistant", object["isApiErrorMessage"] as? Bool == true {
+            let text = content.compactMap { $0["text"] as? String }.joined(separator: " ")
+            return events + [.apiError(text)]
+        }
 
         for block in content {
             switch block["type"] as? String {

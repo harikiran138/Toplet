@@ -142,6 +142,14 @@ public final class CompanionModel: ObservableObject {
             if Faults.on(.claudeDisconnect) { return }
             #endif
             switch event {
+            case let .apiError(text):
+                self?.updateFallback { $0.claudeFailed(text) }
+            case .said:
+                self?.updateFallback { $0.claudeAnswered() }
+            default:
+                break
+            }
+            switch event {
             case let .voiceDelivered(_, at):
                 self?.turns.delivered(at: at ?? Date())
                 self?.events.delivered(at: at ?? Date())
@@ -535,7 +543,8 @@ public final class CompanionModel: ObservableObject {
         wireTimers()
         let apps = Array(mac.installedApps().keys)
         toolPhrases = ToolPhrase.sentences(apps: apps)
-        await parlar.setLocalSentences(toolPhrases.keys.sorted(), file: localSentencesFile)
+        await parlar.setLocalSentences((Array(toolPhrases.keys) + Array(Self.modePhrases.keys)).sorted(), file: localSentencesFile)
+        watchNetwork()
         // the gate: parlar asks about short turns first; a warm router answers them in time
         let brain = ensureBrain()
         await brain.setApps(apps)
@@ -558,8 +567,9 @@ public final class CompanionModel: ObservableObject {
             return
         }
         guard let call = decision.call else {
-            show(toast: decision.say, for: 4)
-            await parlar.speak(decision.say)
+            let say = fallback.reason.map(Fallback.cantDo) ?? decision.say
+            show(toast: say, for: 4)
+            await parlar.speak(say)
             return
         }
         guard NovaTools.tier(of: call.tool) == .safe else {
@@ -571,6 +581,36 @@ public final class CompanionModel: ObservableObject {
         let result = await NovaToolRunner.run(call.tool, call.args, on: mac) { _, _ in false }
         show(toast: result.say, for: 4)
         await parlar.speak(result.say)
+    }
+
+    /// Why Claude can't answer right now (offline, usage limit, or offline mode you switched on).
+    public private(set) var fallback = Fallback()
+    let network = NetworkWatch()
+
+    /// "offline mode on" and friends: handled by Nova alone (parlar never gives them to Claude).
+    static let modePhrases: [String: Bool] = {
+        var out: [String: Bool] = [:]
+        for s in ["offline mode on", "switch to offline mode", "turn on offline mode", "go offline", "use offline mode"] { out[ToolPhrase.key(s)] = true }
+        for s in ["offline mode off", "switch to online mode", "turn off offline mode", "go online", "back to online mode"] { out[ToolPhrase.key(s)] = false }
+        return out
+    }()
+
+    /// Change the fallback state; when who answers changes, say so out loud and on screen.
+    func updateFallback(_ change: (inout Fallback) -> Void) {
+        let old = fallback.reason
+        change(&fallback)
+        guard let say = Fallback.announcement(from: old, to: fallback.reason) else { return }
+        objectWillChange.send()
+        show(toast: say, for: 6)
+        Task { await parlar.speak(say) }
+    }
+
+    func watchNetwork() {
+        guard !network.isStarted else { return }
+        network.onChange = { [weak self] online in
+            Task { @MainActor in self?.updateFallback { $0.offline = !online } }
+        }
+        network.start()
     }
 
     /// A timer that ends is said out loud and shown, whatever started it (a phrase, the brain).
@@ -595,6 +635,11 @@ public final class CompanionModel: ObservableObject {
     /// alone acts, since parlar never delivers a taken turn.
     func answerAsk(_ id: UInt64, _ text: String) async {
         guard !isReadOnly else { return }
+        if fallback.reason != nil { // Claude can't answer: Nova takes every short turn and says what it can't do
+            await parlar.verdict(id, take: true)
+            await answerWithBrain(text)
+            return
+        }
         let brain = ensureBrain()
         let start = Date()
         let sure = await brain.claims(text)
@@ -614,6 +659,10 @@ public final class CompanionModel: ObservableObject {
     /// tools have sentences; anything else is refused here too, since voice has no approval step yet.
     func runLocal(_ text: String) async {
         guard !isReadOnly else { return }
+        if let on = Self.modePhrases[ToolPhrase.key(text)] {
+            updateFallback { $0.manual = on }
+            return
+        }
         guard let call = toolPhrases[ToolPhrase.key(text)] else {
             await parlar.speak("I didn't catch which command that was.")
             return

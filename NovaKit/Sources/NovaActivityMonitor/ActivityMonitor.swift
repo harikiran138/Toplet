@@ -115,7 +115,7 @@ public final class ActivityMonitor: ObservableObject {
         // history is followed (who asked, what was read) but only live calls are recorded
         if let record = shadow.feed(event), !isCatchingUp { recordShadow(record) }
         switch event {
-        case .prompt, .voiceDelivered, .said, .turnEnded, .toolTimed:
+        case .prompt, .voiceDelivered, .said, .turnEnded, .toolTimed, .apiError:
             if !isCatchingUp { timeline.send(event) }
         case .toolOutput:
             break

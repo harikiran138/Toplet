@@ -1,5 +1,6 @@
 import Foundation
 @testable import NovaCore
+@testable import NovaClaudeConnector
 @testable import NovaVoice
 @testable import NovaCompanionUI
 @testable import NovaTools
@@ -64,6 +65,8 @@ struct ToolTests {
         await theGateTakesOnlySureSafeCommands()
         await everydayToolsReadAndActSafely()
         await timersCountDownAndFire()
+        fallbackRules()
+        await offlineModeHandsShortTurnsToNova()
     }
 
     func tiersAreDeclaredAndUnknownIsCritical() {
@@ -341,6 +344,47 @@ struct ToolTests {
         try? await Task.sleep(nanoseconds: 1_400_000_000)
         check(fired.labels == ["tea"] && center.running().map(\.label) == ["laundry"])
         check(center.cancelAll() == 1 && center.running().isEmpty)
+    }
+    func fallbackRules() {
+        var f = Fallback()
+        check(f.reason == nil)
+        f.claudeFailed("API Error: 500 internal server error")
+        check(f.reason == nil) // a passing server error isn't a limit
+        f.claudeFailed("You've hit your session limit · resets 7:50pm (Asia/Calcutta)") // the real wording
+        check(f.reason == .usageLimit)
+        f.offline = true
+        check(f.reason == .offline) // offline explains more than the limit
+        f.manual = true
+        check(f.reason == .manual)
+        f.manual = false; f.offline = false; f.claudeAnswered()
+        check(f.reason == nil)
+        check(Fallback.announcement(from: nil, to: .offline)?.contains("offline") == true)
+        check(Fallback.announcement(from: .manual, to: nil) == "Offline mode off. Claude's back.")
+        check(Fallback.announcement(from: .offline, to: .offline) == nil) // no repeat
+        let line = #"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit · resets Oct 28 at 4:30am"}]}}"#
+        check(TranscriptParser.parse(line: line) == [.apiError("You've hit your weekly limit · resets Oct 28 at 4:30am")])
+    }
+
+    @MainActor func offlineModeHandsShortTurnsToNova() async {
+        var calls: [[String]] = []
+        let parlar = ParlarClient(pathOverride: { "/nonexistent" })
+        parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
+        let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
+        model.mac = FakeMac()
+        model.brain = SecondBrain(models: FakeModels())
+        await model.runLocal("Offline mode on")
+        check(model.fallback.reason == .manual)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(calls.last?.first == "speak" && calls.last?.last?.hasPrefix("Offline mode on") == true)
+        await model.answerAsk(9, "what is the capital of france") // Claude would normally get this
+        check(calls.contains(["verdict", "9", "take"]) && calls.last == ["speak", Fallback.cantDo(.manual)])
+        await model.answerAsk(10, "what's running") // a Mac command still runs
+        check(calls.last == ["speak", "Open: Google Chrome, Safari."])
+        await model.runLocal("go online")
+        check(model.fallback.reason == nil)
+        await model.answerAsk(11, "what is the capital of france")
+        check(calls.contains(["verdict", "11", "pass"])) // back to normal: Claude gets it
+        check(CompanionModel.modePhrases.keys.allSatisfy { ToolPhrase.sentences(apps: ["Safari"])[$0] == nil }) // no clash with tools
     }
 }
 
