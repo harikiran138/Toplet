@@ -262,7 +262,9 @@ struct ToolTests {
 
         check(OpenLink.webURL("youtube dot com")?.absoluteString == "https://youtube.com")
         check(OpenLink.webURL("https://github.com/x")?.host == "github.com")
-        for bad in ["file:///etc/passwd", "javascript:alert(1)", "facetime://123", "hello", "", ".com"] {
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "facetime://123", "hello", "", ".com",
+                    "http://192.168.1.1/admin", "localhost:8080", "http://127.0.0.1", "https://[::1]/", "printer.local",
+                    "https://user:pw@example.com", "https://example.com:8443", "router.home", "nas.lan", "1.1.1.1"] {
             check(OpenLink.webURL(bad) == nil)
         }
         let opened = await OpenLink().run(["url": "apple.com"], on: mac)

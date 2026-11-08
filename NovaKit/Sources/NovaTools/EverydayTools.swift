@@ -112,13 +112,20 @@ struct OpenLink: NovaTool {
         return await mac.open(url: url) ? .done("Opened \(url.host ?? "it").") : .failed("It didn't open.")
     }
 
-    /// Only http(s) to a real-looking host: "apple.com", "https://x.org/a". Never file:, javascript: or an app scheme.
+    /// Only a public website: http(s), a named host on the default port, no user:password@. Never
+    /// file:, javascript: or an app scheme, and never this Mac or the local network (localhost,
+    /// .local, IP addresses), so a spoken link can't poke a router or a local server.
     static func webURL(_ spoken: String) -> URL? {
         var text = spoken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         text = text.replacingOccurrences(of: " dot ", with: ".")
         if !text.contains("://") { text = "https://" + text.replacingOccurrences(of: " ", with: "") }
         guard let url = URL(string: text), ["http", "https"].contains(url.scheme ?? ""),
-              let host = url.host, host.contains("."), !host.hasPrefix("."), !host.hasSuffix(".") else { return nil }
+              url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host, host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."),
+              !host.contains(":"), // an IPv6 literal
+              !host.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }), // an IPv4 literal
+              !["localhost", "local", "internal", "lan", "home", "arpa"].contains(where: { host == $0 || host.hasSuffix("." + $0) })
+        else { return nil }
         return url
     }
 }
