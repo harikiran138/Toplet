@@ -32,6 +32,7 @@ struct ParlarEventTests {
         check((try? JSONCoding.decoder.decode(VoiceStateReport.self, from: Data(#"{"phase":"ready","active":true,"mic_muted":false,"voice_off":false,"sessions":[]}"#.utf8)))?.awake == nil)
         check(ParlarEvent.decode(line: #"{"ui":"notice","text":"mic overloaded"}"#) == .notice("mic overloaded"))
         check(ParlarEvent.decode(line: #"{"ui":"local","text":"open safari"}"#) == .local("open safari"))
+        check(ParlarEvent.decode(line: #"{"ui":"unclaimed","text":"turn it down"}"#) == .unclaimed("turn it down"))
         let caption = ParlarEvent.decode(line: #"{"ui":"caption","who":"user","text":"hi","partial":true}"#)
         check(caption == .caption(Caption(who: "user", text: "hi", session: nil, partial: true, call: nil)))
     }
@@ -1203,6 +1204,8 @@ Task { @MainActor in
     await MemoryEndToEndTests().run()
     current = "ToolTests.run"
     await ToolTests().run()
+    current = "BrainTests.run"
+    await BrainTests().run()
     current = "GitAsyncTests.sinceOpenedAndWorktreesWithRealGit"
     await GitAsyncTests().sinceOpenedAndWorktreesWithRealGit()
     print("conversation-flow cases: \(ConversationFlowTests.cases)")

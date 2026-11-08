@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import NovaActivityMonitor
+import NovaBrain
 import NovaClaudeConnector
 import NovaConversation
 import NovaCore
@@ -285,6 +286,10 @@ public final class CompanionModel: ObservableObject {
             Task { await runLocal(text) }
             return
         }
+        if case let .unclaimed(text) = event {
+            Task { await answerWithBrain(text) }
+            return
+        }
         guard case let .caption(c) = event, c.who == "user", !c.partial else { return }
         let id = events.captured(text: c.text, at: at)
         #if NOVA_FAULTS
@@ -523,8 +528,36 @@ public final class CompanionModel: ObservableObject {
     /// list in memory only, so NovaApp sends it again every few minutes and after parlard restarts.
     public func refreshToolPhrases() async {
         guard !isReadOnly else { return }
-        toolPhrases = ToolPhrase.sentences(apps: Array(mac.installedApps().keys))
+        let apps = Array(mac.installedApps().keys)
+        toolPhrases = ToolPhrase.sentences(apps: apps)
+        await brain?.setApps(apps)
         await parlar.setLocalSentences(toolPhrases.keys.sorted(), file: localSentencesFile)
+    }
+
+    /// The local second brain (Ollama), made on first use; the self-tests set a fake one.
+    var brain: SecondBrain?
+
+    /// A turn no Claude session took: the second brain picks a safe Mac tool, or says it can't.
+    /// Risky tools still need an approval voice doesn't have yet, so they are declined here.
+    func answerWithBrain(_ text: String) async {
+        guard !isReadOnly, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if brain == nil { brain = SecondBrain(models: OllamaModels(), apps: Array(mac.installedApps().keys)) }
+        guard let brain else { return }
+        let decision = await brain.decide(text)
+        guard let call = decision.call else {
+            show(toast: decision.say, for: 4)
+            await parlar.speak(decision.say)
+            return
+        }
+        guard NovaTools.tier(of: call.tool) == .safe else {
+            let say = "That one needs your OK first, so I'll leave it for Claude."
+            show(toast: say, for: 4)
+            await parlar.speak(say)
+            return
+        }
+        let result = await NovaToolRunner.run(call.tool, call.args, on: mac) { _, _ in false }
+        show(toast: result.say, for: 4)
+        await parlar.speak(result.say)
     }
 
     /// A turn parlar gave to Nova instead of Claude: run the tool and say what happened. Only safe

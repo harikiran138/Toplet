@@ -3,6 +3,7 @@ import Foundation
 @testable import NovaVoice
 @testable import NovaCompanionUI
 @testable import NovaTools
+@testable import NovaBrain
 
 /// A Mac that opens nothing: it records what the tools asked for.
 final class FakeMac: MacSystem, @unchecked Sendable {
@@ -48,6 +49,7 @@ struct ToolTests {
         await theGateAsksForEverythingButSafe()
         phrasesAreExactAndSafeOnly()
         await localTurnsRunTheToolAndSpeak()
+        await unclaimedTurnsGoToTheBrain()
     }
 
     func tiersAreDeclaredAndUnknownIsCritical() {
@@ -171,5 +173,24 @@ struct ToolTests {
         let before = calls.count
         await readOnly.runLocal("open safari")
         check(calls.count == before) // a read-only Nova (snapshots) never acts
+    }
+
+    @MainActor func unclaimedTurnsGoToTheBrain() async {
+        var calls: [[String]] = []
+        let parlar = ParlarClient(pathOverride: { "/nonexistent" })
+        parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
+        let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
+        let mac = FakeMac()
+        model.mac = mac
+        let fake = FakeModels()
+        model.brain = SecondBrain(models: fake)
+        fake.reply = ModelReply(function: "volume_set", args: ["level": "20"])
+        await model.answerWithBrain("turn it down to twenty percent")
+        check(mac.commands.last == ["/usr/bin/osascript", "-e", "set volume output volume 20"] && calls.last == ["speak", "Volume set to 20."])
+        fake.reply = ModelReply(function: "app_quit", args: ["name": "Safari"])
+        await model.answerWithBrain("close safari")
+        check(mac.quit.isEmpty && calls.last?.last?.contains("needs your OK") == true) // risky: declined, not run
+        await model.answerWithBrain("what is the capital of france")
+        check(calls.last?.last?.contains("Claude") == true)
     }
 }

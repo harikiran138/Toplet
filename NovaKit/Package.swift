@@ -2,7 +2,7 @@
 import PackageDescription
 
 // NovaKit: Nova's modules as libraries, so Toplet runs Nova itself instead of talking to a separate Nova.app.
-// Copied from the Nova repo at 9432a12, kept in step with Nova c3fcfe5 (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md, step 1); the menu bar app
+// Copied from the Nova repo at 9432a12, kept in step with Nova d4ed9c4 (see docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md, step 1); the menu bar app
 // (NovaApp) was left behind. Each module has one job. They stay separate Swift modules because Toplet compiles
 // all of Toplet/ into one module, where Nova's ProcessRunner and transcript types would clash with the agents layer.
 // Language mode 5 keeps the AppKit/Process code free of Sendable noise; shared state lives on the main actor.
@@ -21,6 +21,7 @@ let package = Package(
         .library(name: "NovaActivityMonitor", targets: ["NovaActivityMonitor"]),
         .library(name: "NovaCompanionUI", targets: ["NovaCompanionUI"]),
         .library(name: "NovaTools", targets: ["NovaTools"]),
+        .library(name: "NovaBrain", targets: ["NovaBrain"]),
         .library(name: "NovaHost", targets: ["NovaHost"]),
     ],
     targets: [
@@ -35,11 +36,13 @@ let package = Package(
         .target(name: "NovaActivityMonitor", dependencies: ["NovaCore", "NovaClaudeConnector"]),
         // Native Mac tools (apps, Shortcuts, volume, clipboard) under Nova's own permissions, each with a tier.
         .target(name: "NovaTools", dependencies: ["NovaCore"]),
+        // The local second brain: Ollama router and argument filler for when Claude isn't there.
+        .target(name: "NovaBrain", dependencies: ["NovaCore", "NovaTools"]),
         .target(
             name: "NovaCompanionUI",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaEmotion", "NovaConversation", "NovaSessionManager",
-                "NovaActivityMonitor", "NovaSettings", "NovaPermissions", "NovaTools",
+                "NovaActivityMonitor", "NovaSettings", "NovaPermissions", "NovaTools", "NovaBrain",
             ]
         ),
         // Runs Nova inside a host app (Toplet): what NovaApp's delegate did, minus the menu bar and the socket.
@@ -55,7 +58,7 @@ let package = Package(
             name: "NovaSelfTest",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost", "NovaTools",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost", "NovaTools", "NovaBrain",
             ],
             path: "Tests/NovaSelfTest",
             exclude: ["Fixtures"] // read from the source folder at run time

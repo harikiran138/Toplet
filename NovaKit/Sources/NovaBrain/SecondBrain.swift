@@ -1,0 +1,112 @@
+import Foundation
+import NovaCore
+import NovaTools
+
+/// What the second brain decided for one spoken turn, and which step decided it.
+public struct BrainDecision: Equatable, Sendable {
+    public enum Step: String, Sendable { case phrase, router, model }
+
+    public var call: ToolCall?
+    /// Said when there is no tool to run: why not, in one short sentence.
+    public var say: String
+    public var step: Step
+    /// The router's best similarity, for tuning the threshold.
+    public var score: Double?
+
+    static func decline(_ say: String, _ step: Step, score: Double? = nil) -> BrainDecision {
+        BrainDecision(call: nil, say: say, step: step, score: score)
+    }
+}
+
+/// Nova's local brain for when Claude isn't there: no session listening, offline, or out of usage.
+/// Three steps, cheapest first, measured on this Mac (NovaBench/docs/LOCAL_BRAIN_BENCHMARK_2026-11-08.md):
+///  1. an exact sentence from `ToolPhrase` (no model);
+///  2. the embedding router: the nearest example phrase picks the tool (EmbeddingGemma, ~0.02 s,
+///     10/10 on the test set), and a low score means "not a Mac command";
+///  3. for a tool that needs arguments, the chat model fills them in, offered only that one tool
+///     (Qwen3-4B, ~0.9 s, 10/10).
+/// It never decides on its own to do something risky: only safe tools run (the caller's gate), and
+/// anything it can't place is declined, so real work waits for Claude.
+public actor SecondBrain {
+    let models: LocalModels
+    let specs: [String: ToolSpec]
+    let examples: [(tool: String, phrase: String)]
+    var phrases: [String: ToolCall]
+    /// Below this similarity the router says "not a Mac command". Off-topic requests scored up to
+    /// 0.44 and the weakest real command 0.59 in the benchmark.
+    public var threshold = 0.5
+    private var index: [[Double]]?
+
+    public init(models: LocalModels, apps: [String] = []) {
+        self.models = models
+        specs = Dictionary(uniqueKeysWithValues: Self.specs.map { ($0.tool, $0) })
+        examples = Self.examples.flatMap { tool, list in list.map { (tool, $0) } }.sorted { $0.phrase < $1.phrase }
+        phrases = ToolPhrase.sentences(apps: apps)
+    }
+
+    public func setApps(_ apps: [String]) { phrases = ToolPhrase.sentences(apps: apps) }
+
+    public func decide(_ text: String) async -> BrainDecision {
+        if let call = phrases[ToolPhrase.key(text)] { return BrainDecision(call: call, say: "", step: .phrase) }
+        do {
+            let (tool, score) = try await route(text)
+            guard let tool, let spec = specs[tool] else {
+                return .decline("That's one for Claude, and Claude isn't here right now.", .router, score: score)
+            }
+            guard !spec.params.isEmpty else { return BrainDecision(call: ToolCall(tool), say: "", step: .router, score: score) }
+            let reply = try await models.chat(system: Self.system, user: text, tools: [spec])
+            guard reply.function == spec.functionName, spec.params.keys.allSatisfy({ !(reply.args[$0] ?? "").isEmpty }) else {
+                return .decline("I'm not sure what you meant, so I'll leave it.", .model, score: score)
+            }
+            return BrainDecision(call: ToolCall(tool, reply.args.filter { spec.params[$0.key] != nil }), say: "", step: .model, score: score)
+        } catch {
+            return .decline("My local brain isn't available right now.", .router)
+        }
+    }
+
+    /// The nearest example's tool, or nil when nothing is close enough; and the best score.
+    func route(_ text: String) async throws -> (String?, Double) {
+        if index == nil { index = try await models.embed(examples.map(\.phrase)) }
+        guard let index, let query = try await models.embed([text]).first else { throw BrainError.badReply }
+        var best = (i: 0, score: -1.0)
+        for (i, v) in index.enumerated() {
+            let s = Self.cosine(query, v)
+            if s > best.score { best = (i, s) }
+        }
+        return (best.score >= threshold ? examples[best.i].tool : nil, best.score)
+    }
+
+    static func cosine(_ a: [Double], _ b: [Double]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return -1 }
+        var dot = 0.0, na = 0.0, nb = 0.0
+        for i in a.indices { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
+        return na > 0 && nb > 0 ? dot / (na.squareRoot() * nb.squareRoot()) : -1
+    }
+
+    static let system = "You are Nova, a Mac voice assistant. Call the tool with its arguments taken from the request. "
+        + "Numbers as digits (\"twenty percent\" is 20). App names as the user said them."
+
+    /// The tools the router can pick. Only these are offered to the local model.
+    static let specs: [ToolSpec] = [
+        ToolSpec(tool: "app.open", description: "Open or switch to an app", params: ["name": "string"]),
+        ToolSpec(tool: "app.quit", description: "Quit an open app", params: ["name": "string"]),
+        ToolSpec(tool: "apps.list", description: "Say which apps are open"),
+        ToolSpec(tool: "volume.set", description: "Set the output volume, 0 to 100", params: ["level": "integer"]),
+        ToolSpec(tool: "volume.get", description: "Say the output volume"),
+        ToolSpec(tool: "shortcuts.list", description: "Say which Shortcuts there are"),
+        ToolSpec(tool: "shortcut.run", description: "Run one of the user's Shortcuts", params: ["name": "string"]),
+    ]
+
+    /// Example phrases per tool. The benchmark's test commands are deliberately not among them.
+    static let examples: [String: [String]] = [
+        "app.open": ["open safari", "launch notes", "switch to slack", "bring up the calendar app", "start spotify",
+                     "pull up the mail app", "can you open chrome"],
+        "app.quit": ["quit notes", "close the mail app", "exit slack", "shut the spotify app"],
+        "apps.list": ["what apps are open", "which apps are running", "what's running right now"],
+        "volume.set": ["volume 30", "set the volume to fifty", "make it louder", "lower the volume", "mute the sound",
+                       "turn it up a bit"],
+        "volume.get": ["what's the volume", "what is the volume level", "is the sound loud"],
+        "shortcuts.list": ["list my shortcuts", "what shortcuts do i have"],
+        "shortcut.run": ["run the work shortcut", "do my office shortcut", "start the focus shortcut"],
+    ]
+}

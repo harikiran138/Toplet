@@ -86,6 +86,8 @@ public enum ParlarEvent: Equatable, Sendable {
     /// A turn that matched one of Nova's local sentences (`parlar ctl local`): Nova runs it, and
     /// parlar gave it to no session.
     case local(String)
+    /// A turn no session took (none running or focused): Nova's second brain may answer it.
+    case unclaimed(String)
     case unknown(String)
 
     private struct Raw: Decodable {
@@ -122,6 +124,7 @@ public enum ParlarEvent: Equatable, Sendable {
         case "wake": return .wake(awake: raw.awake ?? false)
         case "wake_gate": return .wakeGate(on: raw.on ?? true, phrase: raw.phrase ?? "")
         case "local": return .local(raw.text ?? "")
+        case "unclaimed": return .unclaimed(raw.text ?? "")
         default: return .unknown(raw.ui)
         }
     }
