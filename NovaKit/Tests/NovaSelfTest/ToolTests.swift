@@ -276,6 +276,16 @@ struct ToolTests {
         check(HostCheck.isLocal([0xFD] + [UInt8](repeating: 0, count: 15)) && HostCheck.isLocal([0xFE, 0x80] + [UInt8](repeating: 0, count: 14)))
         check(HostCheck.isLocal([UInt8](repeating: 0, count: 10) + [0xFF, 0xFF, 127, 0, 0, 1])) // ::ffff:127.0.0.1
         check(!HostCheck.isLocal([0x26, 0x06, 0x47, 0x00] + [UInt8](repeating: 0, count: 12)))
+        let z = { (n: Int) in [UInt8](repeating: 0, count: n) }
+        for ip in [[192, 0, 0, 8], [198, 18, 0, 1], [224, 0, 0, 1], [255, 255, 255, 255], [203, 0, 113, 5]] as [[UInt8]] {
+            check(HostCheck.isLocal(ip))
+        }
+        check(HostCheck.isLocal([0x00, 0x64, 0xFF, 0x9B] + z(8) + [127, 0, 0, 1])) // NAT64 of loopback
+        check(!HostCheck.isLocal([0x00, 0x64, 0xFF, 0x9B] + z(8) + [8, 8, 8, 8])) // NAT64 of a public one
+        check(HostCheck.isLocal([0x20, 0x02, 192, 168, 1, 1] + z(10))) // 6to4 of a private one
+        check(HostCheck.isLocal([0x20, 0x01, 0x00, 0x00] + z(12))) // Teredo
+        check(HostCheck.isLocal([0xFF, 0x02] + z(14)) && HostCheck.isLocal([0x3F, 0xFF] + z(14)) == false) // multicast; 3fff is in 2000::/3
+        check(HostCheck.isLocal([0x40] + z(15))) // outside 2000::/3
         check(HostCheck.isPublic("localhost") == false)
         let opened = await OpenLink().run(["url": "apple.com"], on: mac)
         check(opened.say == "Opened apple.com." && mac.links.last?.absoluteString == "https://apple.com")

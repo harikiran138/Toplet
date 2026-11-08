@@ -30,23 +30,32 @@ enum HostCheck {
         return out
     }
 
-    /// Loopback, private, link-local, CGNAT, unspecified, or (IPv6) unique-local and IPv4-mapped forms of those.
+    /// Anything that isn't plainly public. IPv4: a block list of every special-use range. IPv6: an
+    /// allow list, only global unicast 2000::/3 counts, with embedded IPv4 (NAT64, 6to4, mapped,
+    /// compatible) checked as IPv4 and Teredo refused outright, since its embedded address is obscured.
     static func isLocal(_ a: [UInt8]) -> Bool {
-        if a.count == 4 {
-            switch (a[0], a[1]) {
-            case (0, _), (10, _), (127, _): return true
-            case (169, 254), (192, 168): return true
-            case (172, 16...31): return true
-            case (100, 64...127): return true // CGNAT
-            default: return false
-            }
-        }
+        if a.count == 4 { return isLocalIPv4(a) }
         guard a.count == 16 else { return true }
-        if a.allSatisfy({ $0 == 0 }) || a == [UInt8](repeating: 0, count: 15) + [1] { return true } // :: and ::1
-        if a[0] & 0xFE == 0xFC { return true } // fc00::/7 unique local
-        if a[0] == 0xFE && a[1] & 0xC0 == 0x80 { return true } // fe80::/10 link-local
-        if a[0..<10].allSatisfy({ $0 == 0 }) && a[10] == 0xFF && a[11] == 0xFF { return isLocal(Array(a[12...])) } // ::ffff:a.b.c.d
-        return false
+        let zeros = { (r: Range<Int>) in a[r].allSatisfy { $0 == 0 } }
+        if zeros(0..<10) && a[10] == 0xFF && a[11] == 0xFF { return isLocalIPv4(Array(a[12...])) } // ::ffff:a.b.c.d
+        if zeros(0..<12) { return isLocalIPv4(Array(a[12...])) } // ::a.b.c.d, ::, ::1
+        if a[0...3] == [0x00, 0x64, 0xFF, 0x9B] { return isLocalIPv4(Array(a[12...])) } // 64:ff9b::/96 and /48 NAT64
+        if a[0] == 0x20 && a[1] == 0x02 { return isLocalIPv4(Array(a[2...5])) } // 2002::/16 6to4
+        if a[0...3] == [0x20, 0x01, 0x00, 0x00] { return true } // 2001::/32 Teredo
+        return a[0] & 0xE0 != 0x20 // outside 2000::/3: ULA, link-local, multicast, reserved
+    }
+
+    static func isLocalIPv4(_ a: [UInt8]) -> Bool {
+        guard a.count == 4 else { return true }
+        switch (a[0], a[1], a[2]) {
+        case (0, _, _), (10, _, _), (127, _, _): return true
+        case (100, 64...127, _): return true // CGNAT
+        case (169, 254, _), (172, 16...31, _), (192, 168, _): return true
+        case (192, 0, 0), (192, 0, 2), (198, 51, 100), (203, 0, 113): return true // IETF and documentation
+        case (198, 18...19, _): return true // benchmarking
+        case (224..., _, _): return true // multicast, reserved, broadcast
+        default: return false
+        }
     }
 
     /// True when the host resolves and none of its addresses is local.
