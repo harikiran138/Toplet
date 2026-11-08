@@ -433,7 +433,7 @@ struct ToolTests {
         check(none.say == "I couldn't find a file called nothing here.")
         for ext in ["app", "command", "sh", "pkg", "dmg", "scpt", "workflow", "webloc", "jar", "py", "terminal", "fileloc", "zzz",
                     "html", "htm", "xhtml", "svg", "shortcut", "wflow", "xpc", "plugin", "bundle", "osax", "qlgenerator", "appex",
-                    "url", "vbs", "ps1", "playground", "itermcolors", "xml"] {
+                    "url", "vbs", "ps1", "playground", "itermcolors", "xml", "svgz", "shtml", "mhtml", "webarchive"] {
             check(!FileSearch.isDocument(URL(fileURLWithPath: "/x/y.\(ext)")))
         }
         check(!FileSearch.isDocument(URL(fileURLWithPath: "/x/README"))) // no extension: never a document
