@@ -58,8 +58,18 @@ public actor SecondBrain {
         return NovaTools.tier(of: tool) == .safe
     }
 
-    /// Build the example index now (loads the embedding model), so the first ask is fast.
-    public func warm() async { if index == nil { index = try? await models.embed(examples.map(\.phrase)) } }
+    /// Build the example index now (loads the embedding model), so the first ask is fast; once built,
+    /// a one-word probe keeps the model loaded and checks it still answers. False: the brain is
+    /// unavailable (Ollama down, model missing), and the caller turns parlar's gate off.
+    @discardableResult
+    public func warm() async -> Bool {
+        do {
+            if index == nil { index = try await models.embed(examples.map(\.phrase)) } else { _ = try await models.embed(["ping"]) }
+            return true
+        } catch {
+            return false
+        }
+    }
 
     public func decide(_ text: String) async -> BrainDecision {
         if let call = phrases[ToolPhrase.key(text)] { return BrainDecision(call: call, say: "", step: .phrase) }

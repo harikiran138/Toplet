@@ -162,6 +162,14 @@ struct ToolTests {
         check(calls.suffix(2) == [["local", model.localSentencesFile.path], ["gate", "400"]])
         let written = (try? String(contentsOf: model.localSentencesFile, encoding: .utf8)) ?? ""
         check(written.contains("open safari\n") && written.contains("volume 30"))
+        let down = FakeModels()
+        down.failing = true
+        model.brain = SecondBrain(models: down)
+        await model.refreshToolPhrases()
+        check(calls.last == ["gate", "0"]) // brain unavailable: the gate is off, turns aren't held
+        down.failing = false
+        await model.refreshToolPhrases()
+        check(calls.last == ["gate", "400"]) // back: re-armed on the next refresh
         let attrs = try? FileManager.default.attributesOfItem(atPath: model.localSentencesFile.path)
         check((attrs?[.posixPermissions] as? NSNumber)?.intValue == 0o600)
         await model.runLocal("Open Safari!")

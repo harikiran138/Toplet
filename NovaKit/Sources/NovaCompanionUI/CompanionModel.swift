@@ -538,8 +538,8 @@ public final class CompanionModel: ObservableObject {
         // the gate: parlar asks about short turns first; a warm router answers them in time
         let brain = ensureBrain()
         await brain.setApps(apps)
-        await brain.warm()
-        await parlar.setGate(ms: Self.gateHoldMs)
+        // with the brain down, holding every short turn would only delay Claude: gate off until it's back
+        await parlar.setGate(ms: await brain.warm() ? Self.gateHoldMs : 0)
     }
 
     /// The local second brain (Ollama), made on first use; the self-tests set a fake one.
