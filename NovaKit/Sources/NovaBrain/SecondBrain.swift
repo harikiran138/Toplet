@@ -40,22 +40,55 @@ public actor SecondBrain {
     public init(models: LocalModels, apps: [String] = []) {
         self.models = models
         specs = Dictionary(uniqueKeysWithValues: Self.specs.map { ($0.tool, $0) })
-        examples = Self.examples.flatMap { tool, list in list.map { (tool, $0) } }.sorted { $0.phrase < $1.phrase }
+        examples = Self.examples.flatMap { tool, list in list.map { (tool, Self.withoutApps($0, Self.exampleApps)) } }
+            .sorted { $0.phrase < $1.phrase }
         phrases = ToolPhrase.sentences(apps: apps)
+        appNames = Self.appWords(apps)
     }
 
-    public func setApps(_ apps: [String]) { phrases = ToolPhrase.sentences(apps: apps) }
+    public func setApps(_ apps: [String]) {
+        phrases = ToolPhrase.sentences(apps: apps)
+        appNames = Self.appWords(apps)
+    }
+
+    /// App names on this Mac, longest first, as the router hides them.
+    private var appNames: [String] = []
+
+    /// The apps the examples name, hidden the same way.
+    static let exampleApps = ["safari", "notes", "slack", "spotify", "chrome", "mail", "calendar", "music"]
+
+    static func appWords(_ apps: [String]) -> [String] {
+        var words = Set<String>()
+        for app in apps {
+            let full = ToolPhrase.key(app)
+            guard full.count >= 3 else { continue }
+            words.insert(full)
+            if let last = full.split(separator: " ").last, last.count >= 4, full.contains(" ") { words.insert(String(last)) }
+        }
+        return words.sorted { $0.count > $1.count }
+    }
+
+    /// "pull up google chrome" → "pull up the app": the embedding then weighs the verb, not the app's
+    /// name, so "close chrome" and "pull up chrome" don't pull each other's way.
+    static func withoutApps(_ text: String, _ names: [String]) -> String {
+        var t = " " + ToolPhrase.key(text) + " "
+        for name in names where t.contains(" \(name) ") {
+            t = t.replacingOccurrences(of: " \(name) ", with: " the app ")
+        }
+        return t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "the the app", with: "the app")
+    }
 
     /// Taking a turn from Claude needs more confidence than answering one Claude never got: the
     /// benchmark's real commands scored 0.59–0.87 and off-topic ones at most 0.44.
     public var takeThreshold = 0.65
 
-    /// The quick question parlar's gate asks: is this a safe Mac command the router is sure of?
+    /// The quick question parlar's gate asks: is this a Mac command the router is sure of? Safe ones
+    /// run; sensitive ones are read back for a spoken yes; critical ones are never taken by voice.
     /// Router only (no chat model), so it answers in tens of milliseconds once warm.
     public func claims(_ text: String) async -> Bool {
-        if let call = phrases[ToolPhrase.key(text)] { return NovaTools.tier(of: call.tool) == .safe }
+        if let call = phrases[ToolPhrase.key(text)] { return NovaTools.tier(of: call.tool) != .critical }
         guard let (tool, score) = try? await route(text), let tool, score >= takeThreshold else { return false }
-        return NovaTools.tier(of: tool) == .safe
+        return NovaTools.tier(of: tool) != .critical
     }
 
     /// Build the example index now (loads the embedding model), so the first ask is fast; once built,
@@ -92,7 +125,8 @@ public actor SecondBrain {
     /// The nearest example's tool, or nil when nothing is close enough; and the best score.
     func route(_ text: String) async throws -> (String?, Double) {
         if index == nil { index = try await models.embed(examples.map(\.phrase)) }
-        guard let index, let query = try await models.embed([text]).first else { throw BrainError.badReply }
+        let hidden = Self.withoutApps(text, (appNames + Self.exampleApps).sorted { $0.count > $1.count })
+        guard let index, let query = try await models.embed([hidden]).first else { throw BrainError.badReply }
         var best = (i: 0, score: -1.0)
         for (i, v) in index.enumerated() {
             let s = Self.cosine(query, v)
@@ -130,12 +164,19 @@ public actor SecondBrain {
         ToolSpec(tool: "music.control", description: "Music: play, pause, next or previous", params: ["action": "string"]),
         ToolSpec(tool: "focus.set", description: "Turn Do Not Disturb on or off", params: ["on": "boolean"]),
         ToolSpec(tool: "clock.now", description: "Say the time and date"),
+        ToolSpec(tool: "system.cpu", description: "Say how busy the processor is"),
+        ToolSpec(tool: "system.memory", description: "Say how much memory is used"),
+        ToolSpec(tool: "system.disk", description: "Say how much disk space is free"),
+        ToolSpec(tool: "system.uptime", description: "Say how long the Mac has been on"),
+        ToolSpec(tool: "system.busiest", description: "Say which apps use the most processor"),
+        ToolSpec(tool: "clipboard.read", description: "Read the clipboard text out loud"),
     ]
 
     /// Example phrases per tool. The benchmark's test commands are deliberately not among them.
     static let examples: [String: [String]] = [
         "app.open": ["open safari", "launch notes", "switch to slack", "bring up the calendar app", "start spotify",
                      "pull up the mail app", "can you open chrome"],
+        // app names appear in open and quit examples alike, so the verb decides, not the name
         "app.quit": ["quit notes", "close the mail app", "exit slack", "shut the spotify app"],
         "apps.list": ["what apps are open", "which apps are running", "what's running right now"],
         "volume.set": ["volume 30", "set the volume to fifty", "make it louder", "lower the volume", "mute the sound",
@@ -155,5 +196,11 @@ public actor SecondBrain {
         "music.control": ["pause the song", "play some music", "skip to the next track", "go back a song", "resume playback"],
         "focus.set": ["turn on do not disturb", "silence notifications", "stop disturbing me", "turn off focus mode"],
         "clock.now": ["what time is it", "what's the date today", "what day is it"],
+        "system.cpu": ["how busy is the processor", "what's the cpu usage", "is my mac working hard"],
+        "system.memory": ["how much memory is used", "how much ram is free", "is my memory full"],
+        "system.disk": ["how much disk space is left", "how full is my storage", "how much free space do i have"],
+        "system.uptime": ["how long has my mac been on", "when did i last restart"],
+        "system.busiest": ["which app is slowing my mac", "what's using the most cpu", "which apps are using the processor"],
+        "clipboard.read": ["what's on my clipboard", "read my clipboard", "what did i copy"],
     ]
 }

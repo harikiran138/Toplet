@@ -20,6 +20,8 @@ final class FakeMac: MacSystem, @unchecked Sendable {
     var links: [URL] = [], keys: [MediaKey] = [], countdowns: [(label: String, secondsLeft: Int)] = []
     var battery = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t82%; discharging; 3:10 remaining present: true\n"
     var wifiPower = "Wi-Fi Power (en0): On\n", wifiNetwork = "Current Wi-Fi Network: Home\n"
+    /// Output by argument list, for the system tools (top, ps, df, sysctl).
+    var extra: [String: String] = [:]
 
     func runningApps() -> [AppInfo] { apps }
     func installedApps() -> [String: URL] { installed }
@@ -32,6 +34,7 @@ final class FakeMac: MacSystem, @unchecked Sendable {
         if args == ["-g", "batt"] { return .init(ok: true, out: battery, err: "") }
         if args == ["-getairportpower", "en0"] { return .init(ok: true, out: wifiPower, err: "") }
         if args == ["-getairportnetwork", "en0"] { return .init(ok: true, out: wifiNetwork, err: "") }
+        if let out = extra[args.joined(separator: " ")] { return .init(ok: true, out: out, err: "") }
         if args.first == "-e", args[1].hasPrefix("output volume") { return .init(ok: true, out: volume + "\n", err: "") }
         return .init(ok: true, out: "", err: "")
     }
@@ -65,6 +68,7 @@ struct ToolTests {
         await theGateTakesOnlySureSafeCommands()
         await everydayToolsReadAndActSafely()
         await timersCountDownAndFire()
+        await systemToolsReadOnlyAndShort()
         fallbackRules()
         await offlineModeHandsShortTurnsToNova()
     }
@@ -215,7 +219,9 @@ struct ToolTests {
         check(mac.commands.last == ["/usr/bin/osascript", "-e", "set volume output volume 20"] && calls.last == ["speak", "Volume set to 20."])
         fake.reply = ModelReply(function: "app_quit", args: ["name": "Safari"])
         await model.answerWithBrain("close safari")
-        check(mac.quit.isEmpty && calls.last?.last?.contains("needs your OK") == true) // risky: declined, not run
+        check(mac.quit.isEmpty && calls.last == ["speak", "Quit Safari? Say yes to go ahead."]) // risky: asked, not run
+        await model.answerWithBrain("yes") // no Claude here: the brain hears the answer
+        check(mac.quit == ["com.apple.Safari"])
         await model.answerWithBrain("what is the capital of france")
         check(calls.last?.last?.contains("Claude") == true)
     }
@@ -231,8 +237,20 @@ struct ToolTests {
         model.brain = SecondBrain(models: fake)
         await model.answerAsk(3, "what's running")
         check(calls.contains(["verdict", "3", "take"]) && calls.last == ["speak", "Open: Google Chrome, Safari."])
-        await model.answerAsk(4, "close safari") // sure, but not safe: Claude keeps it
-        check(calls.last == ["verdict", "4", "pass"] && mac.quit.isEmpty)
+        fake.reply = ModelReply(function: "app_quit", args: ["name": "Safari"])
+        await model.answerAsk(4, "close safari") // sensitive: taken and read back for a yes
+        check(calls.contains(["verdict", "4", "take"]) && calls.last == ["speak", "Quit Safari? Say yes to go ahead."] && mac.quit.isEmpty)
+        await model.answerAsk(41, "yes but wait") // a conditional yes is not a yes
+        check(calls.contains(["verdict", "41", "take"]) && calls.last == ["speak", "Okay, I won't."] && mac.quit.isEmpty)
+        await model.answerAsk(42, "close safari")
+        await model.answerAsk(43, "yes go ahead")
+        check(mac.quit == ["com.apple.Safari"] && calls.last == ["speak", "Asked Safari to quit."])
+        await model.answerAsk(44, "close safari")
+        await model.answerAsk(45, "please look at the failing tests in the payment module") // a new request cancels it
+        check(model.pendingApproval == nil && mac.quit.count == 1)
+        model.pendingApproval = .init(call: ToolCall("app.quit", ["name": "Safari"]), expires: Date().addingTimeInterval(-1))
+        await model.answerAsk(46, "yes") // too late: the question expired, "yes" is just a turn
+        check(mac.quit.count == 1)
         await model.answerAsk(5, "what is the capital of france") // not a Mac command
         check(calls.last == ["verdict", "5", "pass"])
         fake.reply = ModelReply(function: "volume_set", args: [:]) // taken, but the model can't fill the level
@@ -345,6 +363,26 @@ struct ToolTests {
         check(fired.labels == ["tea"] && center.running().map(\.label) == ["laundry"])
         check(center.cancelAll() == 1 && center.running().isEmpty)
     }
+    @MainActor func systemToolsReadOnlyAndShort() async {
+        let mac = FakeMac()
+        mac.extra["-l 1 -n 0"] = "Load Avg: 4.29\nCPU usage: 19.90% user, 14.62% sys, 65.46% idle \nPhysMem: 15G used (2772M wired, 2776M compressor), 134M unused.\n"
+        mac.extra["-Ao pcpu=,comm= -r"] = " 96.1 /System/Library/PrivateFrameworks/CoreSuggestions.framework/Versions/A/Support/suggestd\n 13.6 /usr/sbin/coreaudiod\n 10.1 /Users/me/Applications/Toplet.app/Contents/MacOS/Toplet\n"
+        mac.extra["-k /System/Volumes/Data"] = "Filesystem 1024-blocks Used Available Capacity\n/dev/disk3s5 239362496 193000000 16769164 92% 1 2 0% /System/Volumes/Data\n"
+        mac.extra["-n kern.boottime"] = "{ sec = 1794025779, usec = 98785 } Sat Nov  7 09:59:39 2026\n"
+        let cpu = await CPUStatus().run([:], on: mac)
+        check(cpu.say == "The processor is 35% busy. Busiest: suggestd 96%, coreaudiod 14%, Toplet 10%.")
+        let mem = await MemoryStatus().run([:], on: mac)
+        check(mem.say == "15 gigabytes of memory in use, 134 megabytes free.")
+        let disk = await DiskStatus().run([:], on: mac)
+        check(disk.say == "16 gigabytes free of 228, 92% used.")
+        ClockNow.now = { Date(timeIntervalSince1970: 1_794_025_779 + 86_400 + 3 * 3600) }
+        let up = await UptimeStatus().run([:], on: mac)
+        check(up.say == "This Mac has been on for 1 day 3 hours.")
+        check(BusiestApps.shortName("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") == "Google Chrome")
+        for t in ["system.cpu", "system.memory", "system.disk", "system.uptime", "system.busiest"] { check(NovaTools.tier(of: t) == .safe) }
+        check(CompanionModel.approvalQuestion(ToolCall("shortcut.run", ["name": "Morning Summary"])) == "Run your Morning Summary Shortcut? Say yes to go ahead.")
+    }
+
     func fallbackRules() {
         var f = Fallback()
         check(f.reason == nil)

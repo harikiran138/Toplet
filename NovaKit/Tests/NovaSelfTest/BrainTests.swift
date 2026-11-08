@@ -26,6 +26,12 @@ final class FakeModels: LocalModels, @unchecked Sendable {
         ("music.control", ["song", "music", "track", "playback"]),
         ("focus.set", ["disturb", "notifications", "focus mode"]),
         ("clock.now", ["what time", "date today", "what day"]),
+        ("system.cpu", ["processor", "cpu usage", "working hard"]),
+        ("system.memory", ["memory", "ram"]),
+        ("system.disk", ["disk", "storage", "free space"]),
+        ("system.uptime", ["been on", "restart"]),
+        ("system.busiest", ["slowing", "most cpu", "apps are using"]),
+        ("clipboard.read", ["clipboard", "copy"]),
     ]
 
     func embed(_ texts: [String]) async throws -> [[Double]] {
@@ -53,6 +59,7 @@ struct BrainTests {
         await routerPicksAndFillsArguments()
         await unknownAndBrokenAreDeclined()
         cosineIsSane()
+        appNamesAreHiddenFromTheRouter()
     }
 
     func phrasesNeedNoModel() async {
@@ -100,6 +107,14 @@ struct BrainTests {
         }
         check(Set(SecondBrain.specs.map(\.tool)) == Set(SecondBrain.examples.keys)) // every offered tool has examples
         check(SecondBrain.specs.allSatisfy { NovaTools.tool(named: $0.tool) != nil }) // and is a real tool
+    }
+
+    func appNamesAreHiddenFromTheRouter() {
+        let names = SecondBrain.appWords(["Google Chrome", "Safari", "TV"])
+        check(names.first == "google chrome" && names.contains("chrome") && !names.contains("tv")) // too short to hide
+        check(SecondBrain.withoutApps("Can you pull up Google Chrome?", names) == "can you pull up the app")
+        check(SecondBrain.withoutApps("close the safari", names) == "close the app")
+        check(SecondBrain.withoutApps("refactor the payment module", names) == "refactor the payment module")
     }
 
     func cosineIsSane() {

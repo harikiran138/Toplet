@@ -99,6 +99,7 @@ public enum NovaTools {
         MusicControl(),
         FocusMode(),
         ClockNow(),
+        CPUStatus(), MemoryStatus(), DiskStatus(), UptimeStatus(), BusiestApps(),
     ]
 
     public static func tool(named name: String) -> (any NovaTool)? {

@@ -561,8 +561,12 @@ public final class CompanionModel: ObservableObject {
     /// goes back to Claude (as if spoken again) instead of being lost.
     func answerWithBrain(_ text: String, claudeIsThere: Bool = false) async {
         guard !isReadOnly, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let pending = pendingApproval, pending.expires > Date(), Self.isShortAnswer(text) {
+            await resolveApproval(pending, answer: text)
+            return
+        }
         let decision = await ensureBrain().decide(text)
-        if claudeIsThere, decision.call.map({ NovaTools.tier(of: $0.tool) != .safe }) ?? true {
+        if claudeIsThere, decision.call.map({ NovaTools.tier(of: $0.tool) == .critical }) ?? true {
             _ = await parlar.send(text: text)
             return
         }
@@ -572,8 +576,17 @@ public final class CompanionModel: ObservableObject {
             await parlar.speak(say)
             return
         }
-        guard NovaTools.tier(of: call.tool) == .safe else {
-            let say = "That one needs your OK first, so I'll leave it for Claude."
+        switch NovaTools.tier(of: call.tool) {
+        case .safe:
+            break
+        case .sensitive: // read it back and wait for a strict spoken yes
+            let question = Self.approvalQuestion(call)
+            pendingApproval = PendingApproval(call: call, expires: Date().addingTimeInterval(Self.approvalWindow))
+            show(toast: question, for: Self.approvalWindow)
+            await parlar.speak(question)
+            return
+        case .critical:
+            let say = "That one can't be done by voice. Ask Claude, or do it on screen."
             show(toast: say, for: 4)
             await parlar.speak(say)
             return
@@ -627,6 +640,42 @@ public final class CompanionModel: ObservableObject {
         Task { await parlar.speak(say) }
     }
 
+    /// A risky action read back and waiting for your spoken yes.
+    struct PendingApproval: Equatable {
+        var call: ToolCall
+        var expires: Date
+    }
+    var pendingApproval: PendingApproval?
+    static let approvalWindow: TimeInterval = 20
+
+    /// "Quit Safari? Say yes to go ahead."
+    static func approvalQuestion(_ call: ToolCall) -> String {
+        let what: String
+        switch call.tool {
+        case "app.quit": what = "Quit \(call.args["name"] ?? "that app")"
+        case "shortcut.run": what = "Run your \(call.args["name"] ?? "") Shortcut"
+        case "clipboard.read": what = "Read your clipboard out loud"
+        case "clipboard.write": what = "Replace what's on your clipboard"
+        default: what = NovaTools.tool(named: call.tool)?.summary ?? call.tool
+        }
+        return "\(what)? Say yes to go ahead."
+    }
+
+    /// An answer is a few words ("yes", "yes go ahead", "no thanks"); anything longer is a new request.
+    static func isShortAnswer(_ text: String) -> Bool { text.split(separator: " ").count <= 4 }
+
+    /// The spoken answer to an approval question: only a strict yes runs it (no "yes but…", no "okay?").
+    func resolveApproval(_ pending: PendingApproval, answer: String) async {
+        pendingApproval = nil
+        guard VoicePermission.interpret(answer, strict: true) == .yes else {
+            await parlar.speak("Okay, I won't.")
+            return
+        }
+        let result = await NovaToolRunner.run(pending.call.tool, pending.call.args, on: mac) { _, tier in tier == .sensitive }
+        show(toast: result.say, for: 4)
+        await parlar.speak(result.say)
+    }
+
     /// How long parlar holds a short turn for Nova's verdict; Nova answers well inside it or passes.
     static let gateHoldMs = 400
 
@@ -635,6 +684,14 @@ public final class CompanionModel: ObservableObject {
     /// alone acts, since parlar never delivers a taken turn.
     func answerAsk(_ id: UInt64, _ text: String) async {
         guard !isReadOnly else { return }
+        if let pending = pendingApproval, pending.expires > Date() {
+            if Self.isShortAnswer(text) { // the answer to "Quit Safari?": Nova keeps it
+                await parlar.verdict(id, take: true)
+                await resolveApproval(pending, answer: text)
+                return
+            }
+            pendingApproval = nil // a new request instead of an answer cancels the question
+        }
         if fallback.reason != nil { // Claude can't answer: Nova takes every short turn and says what it can't do
             await parlar.verdict(id, take: true)
             await answerWithBrain(text)
