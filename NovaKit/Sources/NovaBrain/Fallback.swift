@@ -37,8 +37,8 @@ public struct Fallback: Equatable, Sendable {
     /// Said for a request the local brain can't do, in place of the usual "that's one for Claude".
     public static func cantDo(_ reason: Reason) -> String {
         switch reason {
-        case .manual: return "I'm in offline mode, so I can only do Mac commands and simple things."
-        case .offline: return "You're offline, so I can only do Mac commands and simple things right now."
+        case .manual: return "I'm in offline mode and couldn't answer that one locally. Try Claude when you switch back."
+        case .offline: return "You're offline and I couldn't answer that one locally. It'll have to wait for Claude."
         case .usageLimit: return "Claude's limit is reached, so that one has to wait. I can do Mac commands meanwhile."
         }
     }

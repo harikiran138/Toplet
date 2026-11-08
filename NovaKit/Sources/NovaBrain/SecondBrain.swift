@@ -142,6 +142,38 @@ public actor SecondBrain {
         }
     }
 
+    /// While Claude can't answer: a short reply from the chat model for a question no Mac tool fits
+    /// (a fact, a small coding question). Nil when the model is down or says nothing. Code in the
+    /// reply is only shown, never run.
+    public func answer(_ text: String) async -> String? {
+        guard let reply = try? await models.chat(system: Self.answerSystem, user: text, tools: []) else { return nil }
+        let t = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    static let answerSystem = """
+        You are Nova, a voice assistant on a Mac, answering while Claude is unavailable. Answer briefly. \
+        Start with one plain sentence that can be spoken aloud. For code, then give one short code block. \
+        Never say you ran anything.
+        """
+
+    /// What to say out loud for an answer: its first sentences outside any code, never the code itself.
+    public static func spoken(_ answer: String) -> String {
+        let parts = answer.components(separatedBy: "```")
+        let prose = parts.enumerated().filter { $0.offset % 2 == 0 }.map(\.element).joined(separator: " ")
+        let plain = prose.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "*", with: "")
+            .replacingOccurrences(of: "#", with: "").split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        var sentences: [String] = []
+        plain.enumerateSubstrings(in: plain.startIndex..., options: .bySentences) { s, _, _, stop in
+            if let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty { sentences.append(s) }
+            if sentences.count == 2 { stop = true }
+        }
+        let say = sentences.joined(separator: " ")
+        if say.isEmpty { return "The code's on screen." }
+        return parts.count > 1 ? say + " The code's on screen." : say
+    }
+
     /// The nearest example's tool, or nil when nothing is close enough; and the best score.
     func route(_ text: String) async throws -> (String?, Double) {
         if index == nil { index = try await models.embed(examples.map(\.phrase)) }

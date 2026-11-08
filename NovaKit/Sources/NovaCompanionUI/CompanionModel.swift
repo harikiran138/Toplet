@@ -572,6 +572,12 @@ public final class CompanionModel: ObservableObject {
             return
         }
         guard let call = decision.call else {
+            // Claude can't answer and no Mac tool fits: the local model answers questions (code is shown, not run)
+            if fallback.reason != nil, decision.step == .router, let answer = await ensureBrain().answer(text) {
+                show(toast: answer, for: 20)
+                await parlar.speak(SecondBrain.spoken(answer))
+                return
+            }
             let say = fallback.reason.map(Fallback.cantDo) ?? decision.say
             show(toast: say, for: 4)
             await parlar.speak(say)

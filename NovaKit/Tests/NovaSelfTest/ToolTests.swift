@@ -546,13 +546,20 @@ struct ToolTests {
         parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
         let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
         model.mac = FakeMac()
-        model.brain = SecondBrain(models: FakeModels())
+        let fake = FakeModels()
+        model.brain = SecondBrain(models: fake)
         await model.runLocal("Offline mode on")
         check(model.fallback.reason == .manual)
         try? await Task.sleep(nanoseconds: 50_000_000)
         check(calls.last?.first == "speak" && calls.last?.last?.hasPrefix("Offline mode on") == true)
-        await model.answerAsk(9, "what is the capital of france") // Claude would normally get this
+        await model.answerAsk(9, "what is the capital of france") // Claude would normally get this; the model says nothing
         check(calls.contains(["verdict", "9", "take"]) && calls.last == ["speak", Fallback.cantDo(.manual)])
+        let code = "This reverses the words.\n```python\ndef reverse_words(s):\n    return ' '.join(s.split()[::-1])\n```"
+        fake.reply = ModelReply(text: code)
+        await model.answerAsk(12, "write a python function to reverse words") // offline: the local model answers
+        check(calls.contains(["verdict", "12", "take"]) && calls.last == ["speak", "This reverses the words. The code's on screen."])
+        check(model.toast == code) // the code is shown, never spoken or run
+        fake.reply = ModelReply()
         await model.answerAsk(10, "what's running") // a Mac command still runs
         check(calls.last == ["speak", "Open: Google Chrome, Safari."])
         await model.runLocal("go online")
