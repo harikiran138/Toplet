@@ -565,6 +565,7 @@ public final class CompanionModel: ObservableObject {
             await resolveApproval(pending, answer: text)
             return
         }
+        pendingApproval = nil // a question answers only the very next turn
         let decision = await ensureBrain().decide(text)
         if claudeIsThere, decision.call.map({ NovaTools.tier(of: $0.tool) == .critical }) ?? true {
             _ = await parlar.send(text: text)
@@ -579,9 +580,15 @@ public final class CompanionModel: ObservableObject {
         switch NovaTools.tier(of: call.tool) {
         case .safe:
             break
-        case .sensitive: // read it back and wait for a strict spoken yes
-            let question = Self.approvalQuestion(call)
-            pendingApproval = PendingApproval(call: call, expires: Date().addingTimeInterval(Self.approvalWindow))
+        case .sensitive: // read back the exact target and wait for a strict spoken yes
+            guard let exact = await NovaTools.resolve(call, on: mac) else {
+                let say = call.tool == "shortcut.run" ? "I can't find that Shortcut." : "That app isn't open."
+                show(toast: say, for: 4)
+                await parlar.speak(say)
+                return
+            }
+            let question = Self.approvalQuestion(exact)
+            pendingApproval = PendingApproval(call: exact, expires: Date().addingTimeInterval(Self.approvalWindow))
             show(toast: question, for: Self.approvalWindow)
             await parlar.speak(question)
             return
@@ -716,6 +723,7 @@ public final class CompanionModel: ObservableObject {
     /// tools have sentences; anything else is refused here too, since voice has no approval step yet.
     func runLocal(_ text: String) async {
         guard !isReadOnly else { return }
+        pendingApproval = nil // any other command cancels a waiting question
         if let on = Self.modePhrases[ToolPhrase.key(text)] {
             updateFallback { $0.manual = on }
             return

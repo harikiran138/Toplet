@@ -56,7 +56,7 @@ struct QuitApp: NovaTool {
     }
 }
 
-private func running(_ spoken: String?, on mac: MacSystem) -> AppInfo? {
+func running(_ spoken: String?, on mac: MacSystem) -> AppInfo? {
     guard let spoken else { return nil }
     let apps = mac.runningApps()
     guard let match = AppMatch.best(spoken, in: apps.map(\.name)) else { return nil }
@@ -91,7 +91,7 @@ struct RunShortcut: NovaTool {
     }
 }
 
-private func shortcutNames(on mac: MacSystem) async -> [String] {
+func shortcutNames(on mac: MacSystem) async -> [String] {
     let result = await mac.run(shortcutsTool, ["list"])
     guard result.ok else { return [] }
     return result.out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

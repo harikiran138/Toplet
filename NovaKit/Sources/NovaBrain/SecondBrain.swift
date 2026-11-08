@@ -55,27 +55,40 @@ public actor SecondBrain {
     private var appNames: [String] = []
 
     /// The apps the examples name, hidden the same way.
-    static let exampleApps = ["safari", "notes", "slack", "spotify", "chrome", "mail", "calendar", "music"]
+    static let exampleApps = ["safari", "slack", "spotify", "chrome"]
+
+    /// App names that are everyday words ("play some music", "take notes"): never hidden, or the
+    /// sentence would lose its meaning.
+    static let commonWords: Set<String> = ["music", "mail", "notes", "calendar", "photos", "messages", "news", "books",
+                                           "maps", "clock", "weather", "reminders", "contacts", "stocks", "home", "podcasts",
+                                           "preview", "calculator", "dictionary", "freeform", "shortcuts", "settings",
+                                           "system settings", "finder", "terminal", "passwords", "phone", "games"]
 
     static func appWords(_ apps: [String]) -> [String] {
         var words = Set<String>()
         for app in apps {
             let full = ToolPhrase.key(app)
-            guard full.count >= 3 else { continue }
+            guard full.count >= 3, !commonWords.contains(full) else { continue }
             words.insert(full)
-            if let last = full.split(separator: " ").last, last.count >= 4, full.contains(" ") { words.insert(String(last)) }
+            if let last = full.split(separator: " ").last, last.count >= 4, full.contains(" "), !commonWords.contains(String(last)) {
+                words.insert(String(last))
+            }
         }
         return words.sorted { $0.count > $1.count }
     }
 
     /// "pull up google chrome" → "pull up the app": the embedding then weighs the verb, not the app's
     /// name, so "close chrome" and "pull up chrome" don't pull each other's way.
+    /// Only the names change; everything else stays as said.
     static func withoutApps(_ text: String, _ names: [String]) -> String {
-        var t = " " + ToolPhrase.key(text) + " "
-        for name in names where t.contains(" \(name) ") {
-            t = t.replacingOccurrences(of: " \(name) ", with: " the app ")
+        var t = text.lowercased()
+        for name in names {
+            let words = name.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
+            let pattern = "\\b" + words.joined(separator: "[\\s-]+") + "\\b"
+            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
+            t = re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: "the app")
         }
-        return t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "the the app", with: "the app")
+        return t.replacingOccurrences(of: "the the app", with: "the app")
     }
 
     /// Taking a turn from Claude needs more confidence than answering one Claude never got: the

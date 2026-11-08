@@ -248,6 +248,15 @@ struct ToolTests {
         await model.answerAsk(44, "close safari")
         await model.answerAsk(45, "please look at the failing tests in the payment module") // a new request cancels it
         check(model.pendingApproval == nil && mac.quit.count == 1)
+        fake.reply = ModelReply(function: "app_quit", args: ["name": "photoshop"])
+        await model.answerAsk(47, "close photoshop") // nothing by that name is open: never asked
+        check(model.pendingApproval == nil && calls.last == ["speak", "That app isn't open."])
+        fake.reply = ModelReply(function: "shortcut_run", args: ["name": "morning summary"])
+        await model.answerAsk(48, "run my morning summary shortcut")
+        check(calls.last == ["speak", "Run your Morning Summary Shortcut? Say yes to go ahead."]) // the exact name, read back
+        check(model.pendingApproval?.call == ToolCall("shortcut.run", ["name": "Morning Summary"]))
+        await model.runLocal("volume 30") // any other command in between cancels it
+        check(model.pendingApproval == nil)
         model.pendingApproval = .init(call: ToolCall("app.quit", ["name": "Safari"]), expires: Date().addingTimeInterval(-1))
         await model.answerAsk(46, "yes") // too late: the question expired, "yes" is just a turn
         check(mac.quit.count == 1)

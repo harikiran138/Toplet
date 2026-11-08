@@ -106,6 +106,23 @@ public enum NovaTools {
         all.first { $0.name == name.lowercased() }
     }
 
+    /// The exact thing a call would act on, before anyone is asked to approve it: "safari" becomes the
+    /// running app "Safari", "morning summary" the Shortcut "Morning Summary". Nil when it matches
+    /// nothing, so a question is never asked about something that isn't there. Calls without a
+    /// target come back unchanged.
+    public static func resolve(_ call: ToolCall, on mac: MacSystem) async -> ToolCall? {
+        switch call.tool {
+        case "app.quit", "app.focus":
+            guard let app = running(call.args["name"], on: mac) else { return nil }
+            return ToolCall(call.tool, ["name": app.name])
+        case "shortcut.run":
+            guard let spoken = call.args["name"], let name = AppMatch.best(spoken, in: await shortcutNames(on: mac)) else { return nil }
+            return ToolCall(call.tool, ["name": name])
+        default:
+            return call
+        }
+    }
+
     /// A name no tool answers to is critical: the gate treats the unknown as the worst case.
     public static func tier(of name: String) -> VoicePermission.Tier {
         tool(named: name)?.tier ?? .critical

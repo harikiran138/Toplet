@@ -110,9 +110,12 @@ struct BrainTests {
     }
 
     func appNamesAreHiddenFromTheRouter() {
-        let names = SecondBrain.appWords(["Google Chrome", "Safari", "TV"])
+        let names = SecondBrain.appWords(["Google Chrome", "Safari", "TV", "Music", "Notes"])
         check(names.first == "google chrome" && names.contains("chrome") && !names.contains("tv")) // too short to hide
-        check(SecondBrain.withoutApps("Can you pull up Google Chrome?", names) == "can you pull up the app")
+        check(!names.contains("music") && !names.contains("notes")) // everyday words keep their meaning
+        check(SecondBrain.withoutApps("play some music", names) == "play some music")
+        check(SecondBrain.withoutApps("Can you pull up Google Chrome?", names) == "can you pull up the app?")
+        check(SecondBrain.withoutApps("what's on safari", names) == "what's on the app") // the rest is left as said
         check(SecondBrain.withoutApps("close the safari", names) == "close the app")
         check(SecondBrain.withoutApps("refactor the payment module", names) == "refactor the payment module")
     }
