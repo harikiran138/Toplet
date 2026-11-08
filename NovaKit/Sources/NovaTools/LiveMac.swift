@@ -66,7 +66,10 @@ public struct LiveMac: MacSystem, @unchecked Sendable {
     }
 
     public func open(url: URL) async -> Bool {
-        guard ["http", "https"].contains(url.scheme ?? "") else { return false }
+        guard ["http", "https"].contains(url.scheme ?? ""), let host = url.host else { return false }
+        // DNS off the calling thread; a name that points at this Mac or the local network is refused
+        let isPublic = await Task.detached { HostCheck.isPublic(host) }.value
+        guard isPublic else { return false }
         return NSWorkspace.shared.open(url)
     }
 

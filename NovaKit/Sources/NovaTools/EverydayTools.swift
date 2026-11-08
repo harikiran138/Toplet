@@ -109,7 +109,7 @@ struct OpenLink: NovaTool {
 
     func run(_ args: [String: String], on mac: MacSystem) async -> ToolResult {
         guard let url = Self.webURL(args["url"] ?? "") else { return .failed("That doesn't look like a website.") }
-        return await mac.open(url: url) ? .done("Opened \(url.host ?? "it").") : .failed("It didn't open.")
+        return await mac.open(url: url) ? .done("Opened \(url.host ?? "it").") : .failed("I won't open that one.")
     }
 
     /// Only a public website: http(s), a named host on the default port, no user:password@. Never

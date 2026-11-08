@@ -268,6 +268,15 @@ struct ToolTests {
                     "0x7f.0.0.1", "0177.0.0.1", "127.1", "2130706433", "http://0x7f000001", "https://example.c0m"] {
             check(OpenLink.webURL(bad) == nil)
         }
+        // where a name points: the local and private ranges, and that real names resolve to public ones
+        check(HostCheck.isLocal([127, 0, 0, 1]) && HostCheck.isLocal([10, 1, 2, 3]) && HostCheck.isLocal([172, 20, 0, 1]))
+        check(HostCheck.isLocal([192, 168, 1, 1]) && HostCheck.isLocal([169, 254, 9, 9]) && HostCheck.isLocal([100, 64, 0, 1]))
+        check(!HostCheck.isLocal([8, 8, 8, 8]) && !HostCheck.isLocal([172, 32, 0, 1]) && !HostCheck.isLocal([1, 1, 1, 1]))
+        check(HostCheck.isLocal([UInt8](repeating: 0, count: 15) + [1])) // ::1
+        check(HostCheck.isLocal([0xFD] + [UInt8](repeating: 0, count: 15)) && HostCheck.isLocal([0xFE, 0x80] + [UInt8](repeating: 0, count: 14)))
+        check(HostCheck.isLocal([UInt8](repeating: 0, count: 10) + [0xFF, 0xFF, 127, 0, 0, 1])) // ::ffff:127.0.0.1
+        check(!HostCheck.isLocal([0x26, 0x06, 0x47, 0x00] + [UInt8](repeating: 0, count: 12)))
+        check(HostCheck.isPublic("localhost") == false)
         let opened = await OpenLink().run(["url": "apple.com"], on: mac)
         check(opened.say == "Opened apple.com." && mac.links.last?.absoluteString == "https://apple.com")
         let search = await WebSearch().run(["query": "weather in hyderabad & delhi"], on: mac)
