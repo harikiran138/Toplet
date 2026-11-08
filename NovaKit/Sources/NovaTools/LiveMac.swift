@@ -88,6 +88,28 @@ public struct LiveMac: MacSystem, @unchecked Sendable {
         return post(down: true) && post(down: false)
     }
 
+    public func openFile(_ url: URL) async -> Bool {
+        guard url.isFileURL, FileSearch.isDocument(url), FileManager.default.fileExists(atPath: url.path) else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+
+    public func reveal(_ url: URL) -> Bool {
+        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return false }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        return true
+    }
+
+    /// A mailto: link built by URLComponents (every part encoded), opened by the default mail app as
+    /// a draft. Nothing is sent.
+    public func composeMail(to: String, subject: String, body: String) async -> Bool {
+        var c = URLComponents()
+        c.scheme = "mailto"
+        c.path = DraftMail.isAddress(to) ? to : ""
+        c.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
+        guard let url = c.url else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+
     public func startTimer(seconds: Int, label: String) -> Bool { timerCenter.start(seconds: seconds, label: label) }
     public func cancelTimers() -> Int { timerCenter.cancelAll() }
     public func timers() -> [(label: String, secondsLeft: Int)] { timerCenter.running() }

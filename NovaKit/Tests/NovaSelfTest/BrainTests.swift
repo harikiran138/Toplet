@@ -32,6 +32,10 @@ final class FakeModels: LocalModels, @unchecked Sendable {
         ("system.uptime", ["been on", "restart"]),
         ("system.busiest", ["slowing", "most cpu", "apps are using"]),
         ("clipboard.read", ["clipboard", "copy"]),
+        ("file.find", ["find my", "where is the", "search my files"]),
+        ("file.open", ["quarterly", "resume pdf", "file called", "document", "spreadsheet", "slides", "plan doc"]),
+        ("file.reveal", ["finder", "on disk", "reveal"]),
+        ("mail.draft", ["email", "mail to"]),
     ]
 
     func embed(_ texts: [String]) async throws -> [[Double]] {
@@ -79,6 +83,12 @@ struct BrainTests {
         let down = await brain.decide("turn it down to twenty percent")
         check(down.call == ToolCall("volume.set", ["level": "20"]) && down.step == .model) // unknown arguments dropped
         check(models.chatCalls == 1)
+        models.reply = ModelReply(function: "mail_draft", args: ["to": "priya@example.com", "body": "About the demo"])
+        let invented = await brain.decide("write an email to priya about the demo")
+        check(invented.call?.args["to"] == "priya") // an address nobody said is dropped
+        models.reply = ModelReply(function: "mail_draft", args: ["to": "priya@acme.in", "body": "About the demo"])
+        let said = await brain.decide("write an email to priya@acme.in about the demo")
+        check(said.call?.args["to"] == "priya@acme.in")
         let embedsBefore = models.embedCalls
         _ = await brain.decide("what's running")
         check(models.embedCalls == embedsBefore + 1) // the example index is built once; each turn embeds only itself

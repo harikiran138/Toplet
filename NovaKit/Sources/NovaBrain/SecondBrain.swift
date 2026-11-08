@@ -129,7 +129,12 @@ public actor SecondBrain {
             guard reply.function == spec.functionName, spec.params.keys.allSatisfy({ !(reply.args[$0] ?? "").isEmpty }) else {
                 return .decline("I'm not sure what you meant, so I'll leave it.", .model, score: score)
             }
-            return BrainDecision(call: ToolCall(tool, reply.args.filter { spec.params[$0.key] != nil }), say: "", step: .model, score: score)
+            var args = reply.args.filter { spec.params[$0.key] != nil }
+            // a small model invents addresses ("priya@example.com"): keep one only if it was said
+            if tool == "mail.draft", let to = args["to"], to.contains("@"), !text.lowercased().contains(to.lowercased()) {
+                args["to"] = String(to.split(separator: "@").first ?? "")
+            }
+            return BrainDecision(call: ToolCall(tool, args), say: "", step: .model, score: score)
         } catch {
             return .decline("My local brain isn't available right now.", .router)
         }
@@ -156,7 +161,9 @@ public actor SecondBrain {
     }
 
     static let system = "You are Nova, a Mac voice assistant. Call the tool with its arguments taken from the request. "
-        + "Numbers as digits (\"twenty percent\" is 20). App names as the user said them."
+        + "Numbers as digits (\"twenty percent\" is 20). App and file names as the user said them. "
+        + "Use only what the user said: never add times, places, names, facts or a signature. "
+        + "An email body is just the user's message, in at most two short sentences."
 
     /// The tools the router can pick. Only these are offered to the local model.
     static let specs: [ToolSpec] = [
@@ -183,6 +190,10 @@ public actor SecondBrain {
         ToolSpec(tool: "system.uptime", description: "Say how long the Mac has been on"),
         ToolSpec(tool: "system.busiest", description: "Say which apps use the most processor"),
         ToolSpec(tool: "clipboard.read", description: "Read the clipboard text out loud"),
+        ToolSpec(tool: "file.find", description: "Find files by name", params: ["query": "string"]),
+        ToolSpec(tool: "file.open", description: "Open a document by its name", params: ["name": "string"]),
+        ToolSpec(tool: "file.reveal", description: "Show a file in Finder", params: ["name": "string"]),
+        ToolSpec(tool: "mail.draft", description: "Open an email draft; the user sends it", params: ["to": "string", "body": "string"]),
     ]
 
     /// Example phrases per tool. The benchmark's test commands are deliberately not among them.
@@ -215,5 +226,12 @@ public actor SecondBrain {
         "system.uptime": ["how long has my mac been on", "when did i last restart"],
         "system.busiest": ["which app is slowing my mac", "what's using the most cpu", "which apps are using the processor"],
         "clipboard.read": ["what's on my clipboard", "read my clipboard", "what did i copy"],
+        "file.find": ["find my resume", "where is the budget spreadsheet", "search my files for the invoice"],
+        "file.open": ["open the quarterly report document", "open my resume pdf", "open the file called notes",
+                      "open the status document", "open the budget spreadsheet", "open my presentation slides",
+                      "open the project plan doc"],
+        "file.reveal": ["show the invoice in finder", "where is the contract file on disk", "reveal the budget file"],
+        "mail.draft": ["draft an email to ravi saying i'll be late", "write an email to priya about the meeting",
+                       "compose a mail to my manager asking for leave"],
     ]
 }

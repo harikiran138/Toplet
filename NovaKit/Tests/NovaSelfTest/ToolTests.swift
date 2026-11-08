@@ -44,6 +44,11 @@ final class FakeMac: MacSystem, @unchecked Sendable {
     func press(_ key: MediaKey) -> Bool { keys.append(key); return true }
     func startTimer(seconds: Int, label: String) -> Bool { countdowns.append((label, seconds)); return true }
     func cancelTimers() -> Int { defer { countdowns = [] }; return countdowns.count }
+    var homeFolder: URL { URL(fileURLWithPath: "/Users/me") }
+    var openedFiles: [URL] = [], revealed: [URL] = [], drafts: [(to: String, subject: String, body: String)] = []
+    func openFile(_ url: URL) async -> Bool { openedFiles.append(url); return true }
+    func reveal(_ url: URL) -> Bool { revealed.append(url); return true }
+    func composeMail(to: String, subject: String, body: String) async -> Bool { drafts.append((to, subject, body)); return true }
     func timers() -> [(label: String, secondsLeft: Int)] { countdowns }
 }
 
@@ -69,6 +74,7 @@ struct ToolTests {
         await everydayToolsReadAndActSafely()
         await timersCountDownAndFire()
         await systemToolsReadOnlyAndShort()
+        await filesAndMailDrafts()
         fallbackRules()
         await offlineModeHandsShortTurnsToNova()
     }
@@ -395,6 +401,41 @@ struct ToolTests {
         check(BusiestApps.shortName("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") == "Google Chrome")
         for t in ["system.cpu", "system.memory", "system.disk", "system.uptime", "system.busiest"] { check(NovaTools.tier(of: t) == .safe) }
         check(CompanionModel.approvalQuestion(ToolCall("shortcut.run", ["name": "Morning Summary"])) == "Run your Morning Summary Shortcut? Say yes to go ahead.")
+    }
+
+    func filesAndMailDrafts() async {
+        let mac = FakeMac()
+        mac.extra["-onlyin /Users/me -name resume"] = [
+            "/Users/me/code/site/node_modules/x/resume.js", "/Users/me/Desktop/github/app/dist/resume.pdf",
+            "/Users/me/old/projects/resume.app", "/Users/me/.cache/resume.pdf",
+            "/Users/me/Documents/resume.pdf", "/Users/me/Archive/2020/resume-old.docx",
+        ].joined(separator: "\n")
+        let found = await FindFile().run(["query": "resume"], on: mac)
+        check(found.say == "Found resume.pdf in Documents; resume.app in projects; resume-old.docx in 2020.") // no build output, no hidden folders
+        check(FileSearch.cleaned("my resume") == "resume" && FileSearch.cleaned("the budget file") == "budget" && FileSearch.cleaned("file") == "file")
+        let opened = await OpenFile().run(["name": "my resume"], on: mac)
+        check(opened.say == "Opened resume.pdf in Documents." && mac.openedFiles.map(\.path) == ["/Users/me/Documents/resume.pdf"])
+        mac.extra["-onlyin /Users/me -name installer"] = "/Users/me/Downloads/installer.pkg\n/Users/me/Desktop/run.command\n"
+        let script = await OpenFile().run(["name": "installer"], on: mac)
+        check(script.ok == false && mac.openedFiles.count == 1) // apps, scripts and installers never open by voice
+        let shown = await RevealFile().run(["name": "resume"], on: mac)
+        check(shown.ok && mac.revealed.map(\.lastPathComponent) == ["resume.pdf"])
+        let none = await FindFile().run(["query": "nothing here"], on: mac)
+        check(none.say == "I couldn't find a file called nothing here.")
+        for ext in ["app", "command", "sh", "pkg", "dmg", "scpt", "workflow"] { check(!FileSearch.isDocument(URL(fileURLWithPath: "/x/y.\(ext)"))) }
+        check(FileSearch.isDocument(URL(fileURLWithPath: "/x/report.pdf")) && FileSearch.isDocument(URL(fileURLWithPath: "/x/notes.txt")))
+
+        let named = await DraftMail().run(["to": "Ravi", "body": "I'll be ten minutes late to the standup"], on: mac)
+        check(named.say == "Draft ready for Ravi. Add their address, then send it yourself." && mac.drafts.last?.to == "")
+        check(mac.drafts.last?.subject == "I'll be ten minutes late to")
+        let addressed = await DraftMail().run(["to": "ravi@example.com", "body": "Running late"], on: mac)
+        check(addressed.say == "Draft ready. Check it and press Send yourself." && mac.drafts.last?.to == "ravi@example.com")
+        for bad in ["ravi@example.com?bcc=x@y.com", "a@b.com,c@d.com", "Ravi <ravi@example.com>", "ravi@localhost"] {
+            check(!DraftMail.isAddress(bad)) // nothing extra rides into the mailto link
+        }
+        let empty = await DraftMail().run(["to": "ravi@example.com", "body": " "], on: mac)
+        check(empty.ok == false)
+        for t in ["file.find", "file.open", "file.reveal", "mail.draft"] { check(NovaTools.tier(of: t) == .safe) }
     }
 
     func fallbackRules() {

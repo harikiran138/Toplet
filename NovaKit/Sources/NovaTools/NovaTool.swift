@@ -70,6 +70,14 @@ public protocol MacSystem: Sendable {
     func cancelTimers() -> Int
     /// Running countdowns, soonest first: what they're for and the seconds left.
     func timers() -> [(label: String, secondsLeft: Int)]
+    /// The user's home folder (where Spotlight searches).
+    var homeFolder: URL { get }
+    /// Open a document with its default app.
+    func openFile(_ url: URL) async -> Bool
+    /// Show a file selected in Finder.
+    func reveal(_ url: URL) -> Bool
+    /// Open a new message in the default mail app, filled in, not sent.
+    func composeMail(to: String, subject: String, body: String) async -> Bool
 }
 
 /// The keyboard's media keys (NX_KEYTYPE_PLAY, _NEXT, _PREVIOUS).
@@ -84,6 +92,10 @@ extension MacSystem {
     public func startTimer(seconds: Int, label: String) -> Bool { false }
     public func cancelTimers() -> Int { 0 }
     public func timers() -> [(label: String, secondsLeft: Int)] { [] }
+    public var homeFolder: URL { URL(fileURLWithPath: NSHomeDirectory()) }
+    public func openFile(_ url: URL) async -> Bool { false }
+    public func reveal(_ url: URL) -> Bool { false }
+    public func composeMail(to: String, subject: String, body: String) async -> Bool { false }
 }
 
 /// The tools and their tiers.
@@ -100,6 +112,7 @@ public enum NovaTools {
         FocusMode(),
         ClockNow(),
         CPUStatus(), MemoryStatus(), DiskStatus(), UptimeStatus(), BusiestApps(),
+        FindFile(), OpenFile(), RevealFile(), DraftMail(),
     ]
 
     public static func tool(named name: String) -> (any NovaTool)? {
