@@ -582,7 +582,8 @@ public final class CompanionModel: ObservableObject {
             break
         case .sensitive: // read back the exact target and wait for a strict spoken yes
             guard let exact = await NovaTools.resolve(call, on: mac) else {
-                let say = call.tool == "shortcut.run" ? "I can't find that Shortcut." : "That app isn't open."
+                let say = call.tool == "shortcut.run" ? "I can't find that Shortcut."
+                    : call.tool == "calendar.add" ? "When is it? Say the day and time." : "That app isn't open."
                 show(toast: say, for: 4)
                 await parlar.speak(say)
                 return
@@ -662,6 +663,9 @@ public final class CompanionModel: ObservableObject {
         case "app.quit": what = "Quit \(call.args["name"] ?? "that app")"
         case "shortcut.run": what = "Run your \(call.args["name"] ?? "") Shortcut"
         case "clipboard.read": what = "Read your clipboard out loud"
+        case "calendar.add":
+            let when = call.args["start"].flatMap { Double($0) }.map { SpokenDate.spoken(Date(timeIntervalSince1970: $0), now: Date()) } ?? "then"
+            what = "Add \(call.args["title"] ?? "that") to your calendar, \(when)"
         case "clipboard.write":
             let text = call.args["text"] ?? ""
             let words = text.split(separator: " ")

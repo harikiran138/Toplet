@@ -130,6 +130,8 @@ public actor SecondBrain {
                 return .decline("I'm not sure what you meant, so I'll leave it.", .model, score: score)
             }
             var args = reply.args.filter { spec.params[$0.key] != nil }
+            // times come from the user's own words (NSDataDetector in the tool), never from the model
+            if tool == "reminder.create" || tool == "calendar.add" { args["spoken"] = text }
             // a small model invents addresses ("priya@example.com"): keep one only if it was said
             if tool == "mail.draft", let to = args["to"], to.contains("@"), !text.lowercased().contains(to.lowercased()) {
                 args["to"] = String(to.split(separator: "@").first ?? "")
@@ -190,6 +192,12 @@ public actor SecondBrain {
         ToolSpec(tool: "system.uptime", description: "Say how long the Mac has been on"),
         ToolSpec(tool: "system.busiest", description: "Say which apps use the most processor"),
         ToolSpec(tool: "clipboard.read", description: "Read the clipboard text out loud"),
+        ToolSpec(tool: "calendar.today", description: "Say today's calendar"),
+        ToolSpec(tool: "calendar.tomorrow", description: "Say tomorrow's calendar"),
+        ToolSpec(tool: "calendar.next", description: "Say the next meeting"),
+        ToolSpec(tool: "reminders.list", description: "Say the open reminders"),
+        ToolSpec(tool: "reminder.create", description: "Add a reminder; title is what to be reminded of, without the time", params: ["title": "string"]),
+        ToolSpec(tool: "calendar.add", description: "Add a calendar event; title is the event's name, without the time", params: ["title": "string"]),
         ToolSpec(tool: "file.find", description: "Find files by name", params: ["query": "string"]),
         ToolSpec(tool: "file.open", description: "Open a document by its name", params: ["name": "string"]),
         ToolSpec(tool: "file.reveal", description: "Show a file in Finder", params: ["name": "string"]),
@@ -231,6 +239,13 @@ public actor SecondBrain {
                       "open the status document", "open the budget spreadsheet", "open my presentation slides",
                       "open the project plan doc"],
         "file.reveal": ["show the invoice in finder", "where is the contract file on disk", "reveal the budget file"],
+        "calendar.today": ["what's on my calendar today", "do i have meetings today", "what's my schedule today"],
+        "calendar.tomorrow": ["what's on my calendar tomorrow", "do i have meetings tomorrow", "what's my schedule tomorrow"],
+        "calendar.next": ["what's my next meeting", "when is my next call", "what's coming up next"],
+        "reminders.list": ["what are my reminders", "what do i need to do", "read my reminders"],
+        "reminder.create": ["remind me to call mom at 6pm", "remind me to buy milk", "set a reminder to pay rent tomorrow"],
+        "calendar.add": ["add a meeting with priya tomorrow at 3pm", "put dentist on my calendar friday at 10am",
+                         "schedule a call with the team on monday at 11"],
         "mail.draft": ["draft an email to ravi saying i'll be late", "write an email to priya about the meeting",
                        "compose a mail to my manager asking for leave"],
     ]

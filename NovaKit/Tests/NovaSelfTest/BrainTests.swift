@@ -36,6 +36,12 @@ final class FakeModels: LocalModels, @unchecked Sendable {
         ("file.open", ["quarterly", "resume pdf", "file called", "document", "spreadsheet", "slides", "plan doc"]),
         ("file.reveal", ["finder", "on disk", "reveal"]),
         ("mail.draft", ["email", "mail to"]),
+        ("calendar.today", ["calendar today", "meetings today", "schedule today"]),
+        ("calendar.tomorrow", ["calendar tomorrow", "meetings tomorrow", "schedule tomorrow"]),
+        ("calendar.next", ["next meeting", "next call", "coming up next"]),
+        ("reminders.list", ["my reminders", "need to do"]),
+        ("reminder.create", ["remind me to", "set a reminder"]),
+        ("calendar.add", ["add a meeting", "on my calendar", "schedule a call"]),
     ]
 
     func embed(_ texts: [String]) async throws -> [[Double]] {

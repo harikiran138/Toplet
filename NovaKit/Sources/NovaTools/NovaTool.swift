@@ -78,6 +78,14 @@ public protocol MacSystem: Sendable {
     func reveal(_ url: URL) -> Bool
     /// Open a new message in the default mail app, filled in, not sent.
     func composeMail(to: String, subject: String, body: String) async -> Bool
+    /// Calendar events between two dates, soonest first; nil without calendar access.
+    func events(from: Date, to: Date) async -> [CalendarItem]?
+    /// Open reminders, soonest due first; nil without reminders access.
+    func reminders() async -> [CalendarItem]?
+    /// Add a reminder to the default list; nil without access.
+    func addReminder(title: String, due: Date?) async -> Bool?
+    /// Add an event to the default calendar; nil without access.
+    func addEvent(title: String, start: Date, end: Date) async -> Bool?
 }
 
 /// The keyboard's media keys (NX_KEYTYPE_PLAY, _NEXT, _PREVIOUS).
@@ -96,6 +104,10 @@ extension MacSystem {
     public func openFile(_ url: URL) async -> Bool { false }
     public func reveal(_ url: URL) -> Bool { false }
     public func composeMail(to: String, subject: String, body: String) async -> Bool { false }
+    public func events(from: Date, to: Date) async -> [CalendarItem]? { nil }
+    public func reminders() async -> [CalendarItem]? { nil }
+    public func addReminder(title: String, due: Date?) async -> Bool? { nil }
+    public func addEvent(title: String, start: Date, end: Date) async -> Bool? { nil }
 }
 
 /// The tools and their tiers.
@@ -113,6 +125,9 @@ public enum NovaTools {
         ClockNow(),
         CPUStatus(), MemoryStatus(), DiskStatus(), UptimeStatus(), BusiestApps(),
         FindFile(), OpenFile(), RevealFile(), DraftMail(),
+        CalendarDay(name: "calendar.today", summary: "Say what's on your calendar today", offset: 0),
+        CalendarDay(name: "calendar.tomorrow", summary: "Say what's on your calendar tomorrow", offset: 1),
+        NextEvent(), ListReminders(), AddReminder(), AddEvent(),
     ]
 
     public static func tool(named name: String) -> (any NovaTool)? {
@@ -131,6 +146,11 @@ public enum NovaTools {
         case "shortcut.run":
             guard let spoken = call.args["name"], let name = AppMatch.best(spoken, in: await shortcutNames(on: mac)) else { return nil }
             return ToolCall(call.tool, ["name": name])
+        case "calendar.add":
+            guard let start = SpokenDate.find(in: call.args["spoken"] ?? "", now: ClockNow.now()) else { return nil }
+            var args = call.args
+            args["start"] = String(Int(start.timeIntervalSince1970))
+            return ToolCall(call.tool, args)
         default:
             return call
         }

@@ -10,9 +10,18 @@ public struct LiveMac: MacSystem, @unchecked Sendable {
 
     /// The countdowns this Mac runs; the host sets `onFire` to say when one ends.
     public let timerCenter: TimerCenter
+    public let eventStore: EventStore
 
-    public init(timers: TimerCenter = TimerCenter()) {
+    public init(timers: TimerCenter = TimerCenter(), events: EventStore = EventStore()) {
         timerCenter = timers
+        eventStore = events
+    }
+
+    public func events(from: Date, to: Date) async -> [CalendarItem]? { await eventStore.events(from: from, to: to) }
+    public func reminders() async -> [CalendarItem]? { await eventStore.reminders() }
+    public func addReminder(title: String, due: Date?) async -> Bool? { await eventStore.addReminder(title: title, due: due) }
+    public func addEvent(title: String, start: Date, end: Date) async -> Bool? {
+        await eventStore.addEvent(title: title, start: start, end: end)
     }
 
     public func runningApps() -> [AppInfo] {
@@ -88,9 +97,15 @@ public struct LiveMac: MacSystem, @unchecked Sendable {
         return post(down: true) && post(down: false)
     }
 
+    /// Follow aliases and links first, then check the file that would really open: a regular,
+    /// non-executable document. That same resolved file is what opens.
     public func openFile(_ url: URL) async -> Bool {
-        guard url.isFileURL, FileSearch.isDocument(url), FileManager.default.fileExists(atPath: url.path) else { return false }
-        return NSWorkspace.shared.open(url)
+        guard url.isFileURL else { return false }
+        let real = ((try? URL(resolvingAliasFileAt: url)) ?? url).resolvingSymlinksInPath()
+        let values = try? real.resourceValues(forKeys: [.isRegularFileKey, .isPackageKey])
+        guard values?.isRegularFile == true, values?.isPackage != true, FileSearch.isDocument(real),
+              !FileManager.default.isExecutableFile(atPath: real.path) else { return false }
+        return NSWorkspace.shared.open(real)
     }
 
     public func reveal(_ url: URL) -> Bool {

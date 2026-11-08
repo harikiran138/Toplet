@@ -1,5 +1,6 @@
 import Foundation
 import NovaCore
+import UniformTypeIdentifiers
 
 // Files and mail drafts. Finding and showing are safe; opening is safe for documents only (apps,
 // scripts and installers never open by voice); a mail draft opens in your mail app and is never
@@ -39,11 +40,20 @@ enum FileSearch {
     /// "report.pdf in Documents"
     static func spoken(_ url: URL) -> String { "\(url.lastPathComponent) in \(url.deletingLastPathComponent().lastPathComponent)" }
 
-    /// Things that run code when opened: never opened by voice.
-    static let runnable: Set<String> = ["app", "command", "sh", "zsh", "bash", "tool", "pkg", "mpkg", "dmg", "terminal",
-                                        "workflow", "scpt", "scptd", "applescript", "action", "jar", "py", "rb", "pl",
-                                        "js", "webloc", "inetloc", "fileloc", "prefpane", "saver", "mobileconfig", "kext"]
-    static func isDocument(_ url: URL) -> Bool { !runnable.contains(url.pathExtension.lowercased()) && !url.hasDirectoryPath }
+    /// What may open by voice: an allow list of document kinds (PDF, text, images, audio and video,
+    /// office documents), never anything that runs code (apps, scripts, installers, shortcuts to
+    /// places). A file without an extension is never a document.
+    static let documentKinds: [UTType] = [.pdf, .plainText, .rtf, .image, .audiovisualContent, .spreadsheet, .presentation]
+    static let codeKinds: [UTType] = [.executable, .application, .applicationBundle, .script, .shellScript, .unixExecutable,
+                                      .package, .bundle, .internetShortcut, .aliasFile, .symbolicLink, .diskImage]
+    static let officeExtensions: Set<String> = ["doc", "docx", "pages", "odt", "md", "csv", "key", "numbers"]
+
+    static func isDocument(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        guard !ext.isEmpty, !url.hasDirectoryPath, let type = UTType(filenameExtension: ext) else { return false }
+        if codeKinds.contains(where: { type.conforms(to: $0) }) { return false }
+        return officeExtensions.contains(ext) || documentKinds.contains { type.conforms(to: $0) }
+    }
 }
 
 struct FindFile: NovaTool {

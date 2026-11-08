@@ -49,6 +49,14 @@ final class FakeMac: MacSystem, @unchecked Sendable {
     func openFile(_ url: URL) async -> Bool { openedFiles.append(url); return true }
     func reveal(_ url: URL) -> Bool { revealed.append(url); return true }
     func composeMail(to: String, subject: String, body: String) async -> Bool { drafts.append((to, subject, body)); return true }
+    var calendarAllowed = true
+    var agenda: [CalendarItem] = [], todo: [CalendarItem] = [], addedReminders: [(String, Date?)] = [], addedEvents: [(String, Date)] = []
+    func events(from: Date, to: Date) async -> [CalendarItem]? {
+        calendarAllowed ? agenda.filter { ($0.start ?? from) >= from && ($0.start ?? from) < to } : nil
+    }
+    func reminders() async -> [CalendarItem]? { calendarAllowed ? todo : nil }
+    func addReminder(title: String, due: Date?) async -> Bool? { guard calendarAllowed else { return nil }; addedReminders.append((title, due)); return true }
+    func addEvent(title: String, start: Date, end: Date) async -> Bool? { guard calendarAllowed else { return nil }; addedEvents.append((title, start)); return true }
     func timers() -> [(label: String, secondsLeft: Int)] { countdowns }
 }
 
@@ -75,6 +83,7 @@ struct ToolTests {
         await timersCountDownAndFire()
         await systemToolsReadOnlyAndShort()
         await filesAndMailDrafts()
+        await calendarAndReminders()
         fallbackRules()
         await offlineModeHandsShortTurnsToNova()
     }
@@ -422,8 +431,28 @@ struct ToolTests {
         check(shown.ok && mac.revealed.map(\.lastPathComponent) == ["resume.pdf"])
         let none = await FindFile().run(["query": "nothing here"], on: mac)
         check(none.say == "I couldn't find a file called nothing here.")
-        for ext in ["app", "command", "sh", "pkg", "dmg", "scpt", "workflow"] { check(!FileSearch.isDocument(URL(fileURLWithPath: "/x/y.\(ext)"))) }
-        check(FileSearch.isDocument(URL(fileURLWithPath: "/x/report.pdf")) && FileSearch.isDocument(URL(fileURLWithPath: "/x/notes.txt")))
+        for ext in ["app", "command", "sh", "pkg", "dmg", "scpt", "workflow", "webloc", "jar", "py", "terminal", "fileloc", "zzz"] {
+            check(!FileSearch.isDocument(URL(fileURLWithPath: "/x/y.\(ext)")))
+        }
+        check(!FileSearch.isDocument(URL(fileURLWithPath: "/x/README"))) // no extension: never a document
+        for ext in ["pdf", "txt", "png", "jpg", "mp4", "docx", "xlsx", "pptx", "md", "csv", "rtf"] {
+            check(FileSearch.isDocument(URL(fileURLWithPath: "/x/y.\(ext)")))
+        }
+        // the real check on disk: a link named like a document but pointing at a script never opens
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-open-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let evil = dir.appendingPathComponent("evil.command")
+        try? "#!/bin/sh\necho hi\n".write(to: evil, atomically: true, encoding: .utf8)
+        let link = dir.appendingPathComponent("report.pdf")
+        try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: evil)
+        let exec = dir.appendingPathComponent("notes.txt")
+        try? "x".write(to: exec, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exec.path)
+        let live = LiveMac()
+        let viaLink = await live.openFile(link)
+        let executable = await live.openFile(exec)
+        check(!viaLink && !executable) // refused before anything opens
 
         let named = await DraftMail().run(["to": "Ravi", "body": "I'll be ten minutes late to the standup"], on: mac)
         check(named.say == "Draft ready for Ravi. Add their address, then send it yourself." && mac.drafts.last?.to == "")
@@ -436,6 +465,57 @@ struct ToolTests {
         let empty = await DraftMail().run(["to": "ravi@example.com", "body": " "], on: mac)
         check(empty.ok == false)
         for t in ["file.find", "file.open", "file.reveal", "mail.draft"] { check(NovaTools.tier(of: t) == .safe) }
+    }
+
+    @MainActor func calendarAndReminders() async {
+        // Saturday 8 Nov 2026, 5:00 PM local time
+        let cal = Calendar.current
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 8, hour: 17))!
+        ClockNow.now = { now }
+        let at = { (d: Int, h: Int, m: Int) in cal.date(from: DateComponents(year: 2026, month: 11, day: d, hour: h, minute: m))! }
+        check(SpokenDate.find(in: "remind me to call mom at 6pm", now: now) == at(8, 18, 0))
+        check(SpokenDate.find(in: "tomorrow at 9am", now: now) == at(9, 9, 0))
+        check(SpokenDate.find(in: "at 6", now: now) == at(8, 18, 0)) // "at 6" in the evening is the coming 6, not this morning's
+        check(SpokenDate.find(in: "call mom at six", now: now) == at(8, 18, 0) && SpokenDate.find(in: "at 4:30", now: now) == at(9, 4, 30))
+        check(SpokenDate.find(in: "tomorrow at nine", now: now) == at(9, 9, 0))
+        let morning = cal.date(from: DateComponents(year: 2026, month: 11, day: 8, hour: 8))!
+        check(SpokenDate.find(in: "at 6 pm", now: morning) == at(8, 18, 0)) // an explicit pm is the detector's, not the next 6
+        check(SpokenDate.find(in: "remind me to buy milk", now: now) == nil) // no time said: none invented
+        check(SpokenDate.spoken(at(9, 9, 0), now: now) == "tomorrow at 9:00 AM")
+
+        let mac = FakeMac()
+        mac.agenda = [CalendarItem(title: "Standup", start: at(8, 9, 0)), CalendarItem(title: "Demo with Priya", start: at(8, 18, 30)),
+                      CalendarItem(title: "Holiday", start: at(9, 0, 0), allDay: true), CalendarItem(title: "1:1", start: at(9, 11, 0))]
+        let today = await CalendarDay(name: "calendar.today", summary: "", offset: 0).run([:], on: mac)
+        check(today.say == "Today: 6:30 PM Demo with Priya.") // only what's still ahead today
+        let tomorrow = await CalendarDay(name: "calendar.tomorrow", summary: "", offset: 1).run([:], on: mac)
+        check(tomorrow.say == "Tomorrow: Holiday; 11:00 AM 1:1.")
+        let next = await NextEvent().run([:], on: mac)
+        check(next.say == "Next: Demo with Priya, today at 6:30 PM.")
+        mac.todo = [CalendarItem(title: "Pay rent", start: at(9, 10, 0)), CalendarItem(title: "Buy milk", start: nil)]
+        let list = await ListReminders().run([:], on: mac)
+        check(list.say == "Reminders: Pay rent, tomorrow at 10:00 AM; Buy milk.")
+        let added = await AddReminder().run(["title": "call mom", "spoken": "remind me to call mom at 6pm"], on: mac)
+        check(added.say == "Reminder set: call mom, today at 6:00 PM." && mac.addedReminders.last?.1 == at(8, 18, 0))
+        let noTime = await AddReminder().run(["title": "buy milk", "spoken": "remind me to buy milk"], on: mac)
+        check(noTime.say == "Reminder added: buy milk." && mac.addedReminders.last?.1 == nil)
+        let noTitle = await AddReminder().run(["title": " "], on: mac)
+        check(noTitle.ok == false)
+
+        // adding an event is read back with its exact time first
+        let call = await NovaTools.resolve(ToolCall("calendar.add", ["title": "Dentist", "spoken": "put dentist on my calendar tomorrow at 10am"]), on: mac)
+        check(call?.args["start"] == String(Int(at(9, 10, 0).timeIntervalSince1970)))
+        check(CompanionModel.approvalQuestion(call!).hasPrefix("Add Dentist to your calendar, tomorrow at 10:00 AM?"))
+        let noWhen = await NovaTools.resolve(ToolCall("calendar.add", ["title": "Dentist", "spoken": "add dentist to my calendar"]), on: mac)
+        check(noWhen == nil) // no time said: nothing to approve
+        let event = await AddEvent().run(call!.args, on: mac)
+        check(event.say == "Added Dentist, tomorrow at 10:00 AM." && mac.addedEvents.last?.1 == at(9, 10, 0))
+        check(NovaTools.tier(of: "calendar.add") == .sensitive && NovaTools.tier(of: "reminder.create") == .safe)
+
+        mac.calendarAllowed = false
+        let denied = await NextEvent().run([:], on: mac)
+        check(denied.ok == false && denied.say.contains("System Settings"))
+        ClockNow.now = { Date() }
     }
 
     func fallbackRules() {
