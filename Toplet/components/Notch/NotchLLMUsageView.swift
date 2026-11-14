@@ -25,8 +25,10 @@ enum AntigravityPool: String, CaseIterable {
 }
 
 struct NotchLLMUsageView: View {
+    @EnvironmentObject private var vm: DynamicIslandViewModel
     @ObservedObject private var manager = LLMUsageManager.shared
     @State private var antigravityPool: AntigravityPool = .gemini
+    @State private var scrollGestureToken = UUID()
     @Default(.showLLMUsageDetails) private var showDetails
     @Default(.llmUsagePercentStyle) private var percentStyle
     @Default(.pinnedUsageProvider) private var pinnedProvider
@@ -74,11 +76,12 @@ struct NotchLLMUsageView: View {
                 }
                 Spacer(minLength: 0)
                 if provider == .antigravity {
-                    Picker("", selection: $antigravityPool) {
+                    Picker("Antigravity pool", selection: $antigravityPool) {
                         Text("Gemini").tag(AntigravityPool.gemini)
                         Text("Claude").tag(AntigravityPool.claude)
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
                     .frame(width: 120)
                     .controlSize(.mini)
                 }
@@ -96,6 +99,9 @@ struct NotchLLMUsageView: View {
             case .success(let snap):
                 if provider == .newAPI {
                     newAPISuccess(snap)
+                        // Scrolling the account list must not count as the swipe that closes the notch.
+                        .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
+                        .onDisappear { vm.setScrollGestureSuppression(false, token: scrollGestureToken) }
                 } else {
                     success(snap, provider: provider, now: now)
                 }
@@ -123,7 +129,7 @@ struct NotchLLMUsageView: View {
                     window("Week", snap.week)
                     window("Session", snap.session)
                 }
-                Text("Limits unavailable").font(.caption2).foregroundStyle(.secondary.opacity(0.7))
+                Text("Limits unavailable").font(.caption2).foregroundStyle(.secondary)
             } else {
                 ForEach(rows) { row in limitRow(row, now: now) }
                 // Token counts and estimated cost come from local logs (or, for Antigravity, the
@@ -176,14 +182,10 @@ struct NotchLLMUsageView: View {
                     .frame(width: limit.fraction > 0 ? max(4, geo.size.width * limit.fraction) : 0)
             }
         }
-        .frame(height: 5)
+        .frame(height: 4)
     }
 
-    private func gaugeTint(_ fraction: Double) -> Color {
-        if fraction > 0.95 { return .red }
-        if fraction > 0.9 { return .orange }
-        return .accentColor
-    }
+    private func gaugeTint(_ fraction: Double) -> Color { UsageLimitWording.gaugeLevel(fraction).tint }
 
     /// Filled while pinned, like the lyrics pin: the strip it controls only shows once the notch closes.
     private func pinButton(_ provider: ProviderID) -> some View {
@@ -197,7 +199,7 @@ struct NotchLLMUsageView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(pinned ? Color.accentColor : Color.white.opacity(0.5))
                 .rotationEffect(.degrees(pinned ? 0 : 45))
-                .frame(width: 18, height: 18)
+                .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -221,8 +223,8 @@ struct NotchLLMUsageView: View {
                 Image(systemName: "arrow.clockwise")
                     .rotationEffect(.degrees(manager.isRefreshing ? 180 : 0))
                     .animation(.smooth, value: manager.isRefreshing)
-                    .frame(width: 16, height: 14)
-                    .contentShape(Rectangle())
+                    .frame(width: 24, height: 14)
+                    .novaTallHitArea() // the footer row stays 14 pt tall; clicks land on 22 pt
             }
             .buttonStyle(.plain)
             .disabled(manager.isRefreshing)
@@ -230,7 +232,7 @@ struct NotchLLMUsageView: View {
             .accessibilityLabel("Refresh usage")
         }
         .font(.system(size: 9))
-        .foregroundStyle(.secondary.opacity(0.8))
+        .foregroundStyle(.secondary)
     }
 
     private func updatedText(_ date: Date, now: Date) -> String {

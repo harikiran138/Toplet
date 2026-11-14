@@ -332,7 +332,7 @@ struct ExpandedPanel: View {
         let s = model.settings.companionScale
         VStack(alignment: .leading, spacing: 14) {
             header(model.activity)
-            Picker("", selection: $model.tab) {
+            Picker("View", selection: $model.tab) {
                 ForEach(CompanionModel.Tab.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -520,12 +520,12 @@ struct ChangesTab: View {
                 } else if let repo = git.repo {
                     Label(repo.name, systemImage: "shippingbox").font(.system(size: 12)).lineLimit(1)
                 }
-                Picker("", selection: Binding(get: { git.mode }, set: { mode in Task { await git.select(mode: mode) } })) {
+                Picker("Compare", selection: Binding(get: { git.mode }, set: { mode in Task { await git.select(mode: mode) } })) {
                     ForEach(GitChangesMonitor.Mode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
                 Button { Task { await git.refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.plain).help("Rescan")
+                    .buttonStyle(.plain).help("Rescan").accessibilityLabel("Rescan")
             }
             if git.worktrees.count > 1 {
                 Menu {
@@ -653,7 +653,7 @@ struct RunTab: View {
                 .buttonStyle(.plain)
                 .help("The folder Claude works in")
                 Spacer()
-                Picker("", selection: $session.model) {
+                Picker("Model", selection: $session.model) {
                     ForEach(ManagedSession.models, id: \.self) { Text($0.isEmpty ? "Default model" : $0.capitalized).tag($0) }
                 }
                 .labelsHidden().fixedSize()

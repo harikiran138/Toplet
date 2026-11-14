@@ -128,6 +128,8 @@ struct DynamicIslandHeader: View {
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .help("Mirror")
+                        .accessibilityLabel("Mirror")
                     }
                     
                     if Defaults[.enableClipboardManager]
@@ -158,6 +160,8 @@ struct DynamicIslandHeader: View {
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .help("Clipboard history")
+                        .accessibilityLabel("Clipboard history")
                         .popover(isPresented: $showClipboardPopover, arrowEdge: .bottom) {
                             ClipboardPopover()
                         }
@@ -196,6 +200,8 @@ struct DynamicIslandHeader: View {
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .help("Color picker")
+                        .accessibilityLabel("Color picker")
                         .popover(isPresented: $showColorPickerPopover, arrowEdge: .bottom) {
                             ColorPickerPopover()
                         }
@@ -225,6 +231,8 @@ struct DynamicIslandHeader: View {
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .help("Timer")
+                        .accessibilityLabel("Timer")
                         .popover(isPresented: $showTimerPopover, arrowEdge: .bottom) {
                             TimerPopover()
                         }
@@ -252,6 +260,8 @@ struct DynamicIslandHeader: View {
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .help("App volume")
+                        .accessibilityLabel("App volume")
                         .popover(isPresented: $showPerAppVolumePopover, arrowEdge: .bottom) {
                             PerAppVolumePopover()
                         }
@@ -287,6 +297,8 @@ struct DynamicIslandHeader: View {
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .help("Keep awake")
+                        .accessibilityLabel("Keep awake")
                         .popover(isPresented: $showCaffeinatePopover, arrowEdge: .bottom) {
                             CaffeinatePopover()
                         }
@@ -313,6 +325,8 @@ struct DynamicIslandHeader: View {
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .help("Settings")
+                        .accessibilityLabel("Settings")
                     }
                     
                     // Screen Recording Indicator

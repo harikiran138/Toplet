@@ -99,7 +99,7 @@ struct GlassBackground: View {
                     depth
                 }
                 .clipShape(shape)
-                .glassEffect(.regular.tint(NovaTheme.glassTop.opacity(0.1 + glass.tint * 0.55)).interactive(), in: shape)
+                .glassEffect(.regular.tint(NovaTheme.glassTop.opacity(0.1 + glass.tint * 0.55)), in: shape) // a panel, not a control: no interactive()
             } else {
                 ZStack {
                     if !isSnapshot { VisualEffect() }

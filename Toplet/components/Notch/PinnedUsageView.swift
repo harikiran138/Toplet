@@ -99,7 +99,7 @@ struct PinnedUsageModifier: ViewModifier {
     private func miniBar(_ limit: UsageLimit) -> some View {
         ZStack(alignment: .leading) {
             Capsule().fill(.white.opacity(0.18))
-            Capsule().fill(limit.fraction > 0.9 ? Color.orange : Color.accentColor)
+            Capsule().fill(UsageLimitWording.gaugeLevel(limit.fraction).tint)
                 .frame(width: limit.fraction > 0 ? max(3, 26 * limit.fraction) : 0)
         }
         .frame(width: 26, height: 4)
@@ -130,5 +130,16 @@ enum PinnedUsageView {
 
     static func reservedHeight(isEligible: Bool, rows: [UsageLimitRow]) -> CGFloat {
         isEligible && !rows.isEmpty ? rowHeight + gap : 0
+    }
+}
+
+extension UsageLimitWording.GaugeLevel {
+    /// The bar colour in the Usage tab and in the strip under the closed notch.
+    var tint: Color {
+        switch self {
+        case .normal: return .accentColor
+        case .high: return .orange
+        case .critical: return .red
+        }
     }
 }

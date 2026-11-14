@@ -4197,7 +4197,7 @@ struct About: View {
                             Text("(\(Bundle.main.buildVersionNumber ?? ""))")
                                 .foregroundStyle(.secondary)
                         }
-                        Text(Bundle.main.releaseVersionNumber ?? "unkown")
+                        Text(Bundle.main.releaseVersionNumber ?? "unknown")
                             .foregroundStyle(.secondary)
                     }
                     .onTapGesture {
@@ -8177,6 +8177,7 @@ struct StatsSettings: View {
                                 }
                                 .buttonStyle(.borderless)
                                 .help("Edit New API account")
+                                .accessibilityLabel("Edit \(account.name)")
 
                                 Button(role: .destructive) {
                                     accountPendingDeletion = account
@@ -8185,6 +8186,7 @@ struct StatsSettings: View {
                                 }
                                 .buttonStyle(.borderless)
                                 .help("Delete New API account")
+                                .accessibilityLabel("Delete \(account.name)")
                             }
                         }
                     }

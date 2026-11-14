@@ -19,6 +19,17 @@ enum UsagePercentStyle: String, CaseIterable, Identifiable, Defaults.Serializabl
 /// Wording for plan limits, kept in step with the Claude app's usage panel:
 /// "Session limit", "Weekly · all models", "Resets in 1 hr 45 min", "Resets Wed 4:30 AM", "47%".
 enum UsageLimitWording {
+    /// How full a limit is, for the bar's colour. One rule for every bar that shows a plan limit, so the same
+    /// reading is never calm in one place and a warning in another.
+    enum GaugeLevel: Equatable { case normal, high, critical }
+
+    /// Above 90% used is high, above 95% critical.
+    static func gaugeLevel(_ fraction: Double) -> GaugeLevel {
+        if fraction > 0.95 { return .critical }
+        if fraction > 0.9 { return .high }
+        return .normal
+    }
+
     /// Under a day away a countdown ("Resets in 1 hr 45 min", "Resets in 12 min"); within a week the
     /// weekday and time ("Resets Wed 4:30 AM"); further out the date ("Resets Nov 3").
     /// nil once the reset has passed: the next refresh brings the new window.

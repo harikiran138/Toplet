@@ -86,6 +86,8 @@ struct SessionRowView: View {
                     .transition(.agentsReveal(animates: m.animates))
             }
         }
+        // Dim a passive row's content, not the glass: opacity below 1 on a glass view flattens its refraction.
+        .opacity(passive ? 0.82 : 1)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .agentsGlass(tint: rowTint, id: "session-\(session.id)", in: glassNamespace)
@@ -105,9 +107,8 @@ struct SessionRowView: View {
             Button("Refresh sessions", action: onRefresh)
             Button("Hide from list", action: onHide)
         }
-        .opacity(passive ? 0.82 : 1)
         .scrollTransition(.animated(AgentsMotion.hover)) { content, phase in
-            content.opacity(phase.isIdentity || !m.animates || AgentsSurfaceConfig.snapshotStatic ? 1 : 0.45).scaleEffect(phase.isIdentity || !m.animates || AgentsSurfaceConfig.snapshotStatic ? 1 : 0.97)
+            content.scaleEffect(phase.isIdentity || !m.animates || AgentsSurfaceConfig.snapshotStatic ? 1 : 0.97)
         }
         .preference(key: AgentsRowIDsKey.self, value: [session.id])
         .accessibilityElement(children: .contain)

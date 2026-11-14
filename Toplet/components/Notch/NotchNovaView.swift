@@ -35,7 +35,7 @@ struct NotchNovaView: View {
 
     private func content(_ frame: NovaFrame) -> some View {
         let accent = frame.accentColor
-        return HStack(spacing: 14) {
+        return HStack(spacing: 12) {
             NovaFaceView(frame: frame, accent: accent, reduceMotion: reduceMotion)
                 .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 6) {
@@ -43,11 +43,11 @@ struct NotchNovaView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(accent)
                 if let toast = frame.toast, !toast.isEmpty {
-                    // The notch is short, so Nova's notice (an offline answer with its code) takes the place of the
+                    // The notch is short, so Nova's notice (a long answer with its code) takes the place of the
                     // status, meter and voice rows until it clears itself or is closed.
                     Text(frame.headline)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(1)
                     NovaToastCard(text: toast, accent: accent, scrollGestureToken: scrollGestureToken,
                                   resend: frame.lost == true ? { nova.send(.resend) } : nil) {
@@ -56,7 +56,7 @@ struct NotchNovaView: View {
                 } else {
                     caption(frame)
                     if let status = frame.status, !status.isEmpty {
-                        Text(status).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                        Text(status).font(.system(size: 11)).foregroundStyle(.white.opacity(0.88)).lineLimit(1)
                     }
                     NovaMeterView(levels: frame.levels, accent: accent)
                         .frame(height: 16)
@@ -115,7 +115,7 @@ struct NotchNovaView: View {
             Text(nova.isConnected ? "Waiting for Nova" : "Nova is not running")
                 .font(.system(size: 13, weight: .medium))
             if !nova.isConnected {
-                Button("Open Nova", action: openNova)
+                Button("Turn on Nova…", action: openNovaSettings)
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color(red: 0.25, green: 0.90, blue: 0.90))
@@ -124,9 +124,11 @@ struct NotchNovaView: View {
         }
     }
 
-    private func openNova() {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "dev.nova.app") else { return }
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    /// Nova runs inside Toplet now; the old Nova.app is retired (opening it would take Nova's lock and leave the
+    /// built-in one waiting). The switch that starts it is in Settings › Nova.
+    private func openNovaSettings() {
+        SettingsWindowController.shared.showWindow()
+        NotificationCenter.default.post(name: .topletOpenNovaSettings, object: nil)
     }
 }
 
@@ -165,11 +167,11 @@ private struct NovaToastCard: View {
                     }
                 }
                 .textSelection(.enabled)
-                .padding(.trailing, resend == nil ? 44 : 64)
+                .padding(.trailing, resend == nil ? 56 : 84)
                 .padding(8)
             }
             .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 if let resend { cardButton("Resend", icon: "arrow.clockwise", action: resend) }
                 cardButton("Copy", icon: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
@@ -192,9 +194,9 @@ private struct NovaToastCard: View {
     private func cardButton(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(accent)
-                .frame(width: 18, height: 18)
+                .frame(width: 24, height: 24)
                 .background(Circle().fill(accent.opacity(0.14)))
                 .contentShape(Circle())
         }
@@ -364,15 +366,16 @@ struct NovaSessionsMenu: View {
                 .disabled(s.session == nil)
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Circle()
                     .fill(integration.daemonAnswering ? accent : Color.orange)
                     .frame(width: 6, height: 6)
                 Text(label)
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.white.opacity(0.88))
                     .lineLimit(1)
             }
+            .novaTallHitArea()
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.visible)
@@ -411,7 +414,7 @@ struct NovaWakeButton: View {
     var body: some View {
         if let gate = integration.wakeGate {
             Button { integration.setWakeGate(!gate) } label: {
-                HStack(spacing: 3) {
+                HStack(spacing: 4) {
                     Image(systemName: gate ? "ear" : "ear.badge.waveform").font(.system(size: 9, weight: .semibold))
                     Text(gate ? "Listening for \(integration.wakePhrase)" : "Always listening")
                 }
@@ -435,6 +438,14 @@ struct NovaPill: View {
     }
 }
 
+extension View {
+    /// The notch has no room for 24 pt rows, so small controls keep their drawn size and take clicks 4 pt above and
+    /// below it (the negative padding hands the space back to the layout).
+    func novaTallHitArea() -> some View {
+        padding(.vertical, 4).contentShape(Rectangle()).padding(.vertical, -4)
+    }
+}
+
 struct NovaPillStyle: ViewModifier {
     let isOn: Bool
     let accent: Color
@@ -442,10 +453,11 @@ struct NovaPillStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.system(size: 10, weight: isOn ? .semibold : .regular))
-            .foregroundStyle(isOn ? .white : .white.opacity(0.65))
+            .foregroundStyle(isOn ? .white : .white.opacity(0.88))
             .lineLimit(1)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(Capsule().fill(isOn ? accent.opacity(0.4) : Color.white.opacity(0.08)))
+            .novaTallHitArea()
     }
 }
