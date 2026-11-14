@@ -231,6 +231,9 @@ final class AgentEngine {
     func runExpiry() {
         sync {
             guard running else { return }
+            // The bind can fail at start (another Toplet held the socket, the folder was not ready). Nothing else
+            // retries it, so hooks would stay dead until the feature is toggled: try again on this tick.
+            if server == nil { startServer() }
             let alive = config.pidAlive ?? { pid, start in ProcessLiveness.isAlive(pid: pid, expectedStart: start) }
             SessionReducer.expire(&state, now: config.clock(), policy: config.passive, isPidAlive: alive)
             markDirty()

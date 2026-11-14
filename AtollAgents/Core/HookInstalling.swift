@@ -20,12 +20,18 @@ import Foundation
 public protocol HookInstalling {
     /// Human-readable diff of what `install` would change (empty string = nothing to do).
     func preview() -> String
+    /// The same diff for the selected agents only. Default: the full preview.
+    func preview(claude: Bool, codex: Bool) -> String
     /// Installs Atoll's marked hook entries for the selected agents (backup + atomic write; refuses on parse errors).
     func install(claude: Bool, codex: Bool) throws
     /// Removes only Atoll's marked entries.
     func uninstall() throws
     /// Current state, read-only.
     func state() -> HooksState
+}
+
+public extension HookInstalling {
+    func preview(claude: Bool, codex: Bool) -> String { preview() }
 }
 
 /// Default installer: installs nothing, but reports state by looking for Atoll's marker in the agents' hook files.

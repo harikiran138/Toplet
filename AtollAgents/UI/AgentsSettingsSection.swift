@@ -163,11 +163,6 @@ struct AgentsSettingsSection: View {
         }
     }
 
-    private var hooksInstalledAny: Bool {
-        if case .installed(let c, let x) = center.hooksState { return c || x }
-        return false
-    }
-
     // MARK: Hooks
 
     private var hooksSection: some View {
@@ -207,7 +202,7 @@ struct AgentsSettingsSection: View {
                 AgentsGlassGroup(spacing: 12) {
                     HStack(spacing: 12) {
                         Button("Preview changes…") {
-                            state.previewText = center.previewHookChanges()
+                            state.previewText = center.previewHookChanges(claude: state.installClaude, codex: state.installCodex)
                             state.showPreview = true
                         }
                         .agentsSystemButton()
@@ -220,7 +215,6 @@ struct AgentsSettingsSection: View {
                 Spacer()
                 Button("Uninstall hooks…", role: .destructive) { state.confirmUninstall = true }
                     .agentsSystemButton()
-                    .disabled(!hooksInstalledAny)
             }
 
             Label {

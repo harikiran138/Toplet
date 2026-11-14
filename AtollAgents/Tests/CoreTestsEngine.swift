@@ -206,6 +206,33 @@ func runEngineTests() async {
         eng.stop()
     }
 
+    section("AgentEngine: a failed socket bind is retried")
+    do {
+        let dir = makeTmp("rb")
+        let path = dir + "/run/agent.sock"
+        mkdir(dir + "/run", 0o700)
+        let holder = AgentSocketServer(socketPath: path)
+        do { try holder.start() } catch { check(false, "fixture server starts (\(error))") }
+        var cfg = engineConfig(socket: path)
+        cfg.expireInterval = 3600
+        let failure = Atomic<String?>(nil)
+        let eng = AgentEngine(config: cfg)
+        eng.onServerError = { failure.set($0) }
+        eng.start()
+        check(failure.get() != nil, "another listener on the socket: the bind fails and is reported")
+        eng.runExpiry()
+        check(failure.get() != nil, "still held: the retry fails again, nothing is stolen")
+        check(holder.isRunning, "...and the other listener is untouched")
+        holder.stop()
+        eng.runExpiry()
+        check(failure.get() == nil, "socket free again: the next tick binds and clears the error")
+        let again = AgentSocketServer(socketPath: path)
+        do { try again.start(); check(false, "the engine now owns the socket") }
+        catch let e as AgentServerError { eq(e, AgentServerError.alreadyRunning, "the engine is listening after the retry") }
+        catch { check(false, "wrong error \(error)") }
+        eng.stop()
+    }
+
     section("AgentEngine: discovery wiring")
     do {
         let base = makeTmp("ed")

@@ -308,6 +308,8 @@ public final class AgentCenter: ObservableObject {
     // MARK: Hooks (explicit, user-initiated, reversible)
 
     public func previewHookChanges() -> String { hookInstaller.preview() }
+    /// What Install would change for the agents ticked in Settings (so the preview matches the install).
+    public func previewHookChanges(claude: Bool, codex: Bool) -> String { hookInstaller.preview(claude: claude, codex: codex) }
 
     public func installHooks(claude: Bool, codex: Bool) {
         do {

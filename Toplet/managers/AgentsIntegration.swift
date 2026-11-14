@@ -66,6 +66,7 @@ final class AgentsRuntime: ObservableObject {
     private var defaultsCancellables = Set<AnyCancellable>()
     private var centerCancellables = Set<AnyCancellable>()
     private var restartWork: DispatchWorkItem?
+    private var hourTokensRecheck: DispatchWorkItem?
 
     private var tabVisible = false
     private var fastPolling = false
@@ -195,6 +196,27 @@ final class AgentsRuntime: ObservableObject {
 
     // MARK: Observing the center
 
+    /// The closed notch shows tokens used in the last hour. The report only changes while agents work, so an idle
+    /// hour would leave the last figure on screen for good: while the figure is above zero, look again each minute
+    /// until the window has emptied. Nothing is scheduled once it reads zero.
+    private func applyUsage(_ report: AgentUsageReport) {
+        hourTokensRecheck?.cancel()
+        hourTokensRecheck = nil
+        let now = Date()
+        let value = report.totals(since: now.addingTimeInterval(-3600), until: now).total
+        if closed.hourTokens != value { closed.hourTokens = value }
+        if closed.usageIndexing != report.indexing { closed.usageIndexing = report.indexing }
+        guard value > 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.applyUsage(self.center.usageReport)
+            }
+        }
+        hourTokensRecheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
+    }
+
     private func bind(_ c: AgentCenter) {
         centerCancellables.removeAll()
         Publishers.CombineLatest(c.$sessions, c.$pending)
@@ -204,13 +226,7 @@ final class AgentsRuntime: ObservableObject {
             .store(in: &centerCancellables)
         c.$usageReport
             .sink { [weak self] report in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    let now = Date()
-                    let value = report.totals(since: now.addingTimeInterval(-3600), until: now).total
-                    if self.closed.hourTokens != value { self.closed.hourTokens = value }
-                    if self.closed.usageIndexing != report.indexing { self.closed.usageIndexing = report.indexing }
-                }
+                MainActor.assumeIsolated { self?.applyUsage(report) }
             }
             .store(in: &centerCancellables)
         c.$unseenCompletionCount
