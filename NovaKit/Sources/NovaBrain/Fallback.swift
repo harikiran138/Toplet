@@ -24,8 +24,17 @@ public struct Fallback: Equatable, Sendable {
     public mutating func claudeAnswered() { limited = false }
 
     /// What Nova says when it takes over, or hands back.
-    public static func announcement(from old: Reason?, to new: Reason?) -> String? {
+    /// With no local brain (the default since 2026-11-14) nothing answers in Claude's place, so it must not say so.
+    public static func announcement(from old: Reason?, to new: Reason?, localBrain: Bool = true) -> String? {
         guard old != new else { return nil }
+        if !localBrain {
+            switch new {
+            case .manual: return nil
+            case .offline: return "You're offline. Claude will be back when the connection is."
+            case .usageLimit: return "Claude's usage limit is reached. That has to wait until it resets."
+            case nil: return "Claude's back."
+            }
+        }
         switch new {
         case .manual: return "Offline mode on. I'll answer locally until you switch it off."
         case .offline: return "You're offline. I'll handle Mac commands myself until the connection's back."

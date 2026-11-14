@@ -221,10 +221,13 @@ public final class CompanionModel: ObservableObject {
             }
         }.store(in: &bag)
         // Repair a live conversation that has no focused session, as soon as the list changes.
-        parlar.$sessions.sink { [weak self] _ in self?.refocusIfNeeded() }.store(in: &bag)
+        // (@Published emits before the value is stored, and refocusIfNeeded re-reads parlar: hop first, or it judges
+        // the list and phase from before the change.)
+        parlar.$sessions.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refocusIfNeeded() }.store(in: &bag)
         // And the moment a conversation comes back (idle reload, parlard restart): that is when the real drops
         // happened, before the session list changed or the 10 s tick came round (NovaBench SPE-023).
-        parlar.$phase.removeDuplicates().filter(\.isLive).sink { [weak self] _ in self?.refocusIfNeeded() }.store(in: &bag)
+        parlar.$phase.removeDuplicates().filter(\.isLive).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refocusIfNeeded() }.store(in: &bag)
         // A slow tick for the rest: fold the details away after a quiet spell, retry a refocus.
         housekeeper = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.housekeep() }
@@ -435,7 +438,9 @@ public final class CompanionModel: ObservableObject {
     var ownSessionFolder = CompanionModel.defaultOwnSessionFolder
 
     /// Index into `managed.lines` where the current spoken turn began; nil when the run was not started by voice.
-    private var voiceRunStart: Int?
+    private var isVoiceRunOpen = false
+    /// The last line before a voice-started run, so its reply can be found after the capped list has rolled over.
+    private var voiceRunAfter: UUID?
 
     /// Voice with no Claude Code session to take it: Nova's own session (the signed-in `claude` tool, your
     /// account) answers, and the reply is shown and spoken. Works without Claude Code open in any window.
@@ -463,9 +468,12 @@ public final class CompanionModel: ObservableObject {
             managed.use(folder: folder)
         }
         if managed.trustFolderConfig { managed.setTrust(false) } // voice never loads folder settings or MCP servers
-        voiceRunStart = managed.lines.count
+        voiceRunAfter = managed.lines.last?.id
+        isVoiceRunOpen = true
         show(toast: "No Claude Code session is open, so Nova is asking Claude itself.", for: 4)
         managed.send(text + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)")
+        // Claude Code missing or failing to start never flips isRunning, so no run would end to report it.
+        if !managed.isRunning { finishVoiceRun() }
     }
 
     /// A question or an instruction of at least three words; everything else stays on your Mac.
@@ -479,18 +487,27 @@ public final class CompanionModel: ObservableObject {
 
     /// A voice-started run ended: show and speak Claude's reply. A run waiting for your approval speaks later.
     func finishVoiceRun() {
-        guard let start = voiceRunStart, start <= managed.lines.count else { return }
+        guard isVoiceRunOpen else { return }
         guard managed.pending.isEmpty else { return } // the approval dialog is up; the resumed run ends here again
-        voiceRunStart = nil
-        let reply = managed.lines.dropFirst(start).filter { $0.kind == .claude }.map(\.text).joined(separator: " ")
+        isVoiceRunOpen = false
+        let said = Self.lines(managed.lines, after: voiceRunAfter)
+        voiceRunAfter = nil
+        let reply = said.filter { $0.kind == .claude }.map(\.text).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reply.isEmpty else {
-            let failed = managed.lines.dropFirst(start).contains { $0.kind == .error }
+            let failed = said.contains { $0.kind == .error }
             show(toast: failed ? "Nova couldn't reach Claude. Check Settings › Nova › Connections." : "Claude had nothing to say to that.", for: 5)
             return
         }
         show(toast: reply, for: 15)
         Task { await parlar.speak(String(reply.prefix(500))) }
+    }
+
+    /// The lines that came after the marked one. A marker that is gone (no lines yet, or rolled off the capped list)
+    /// means everything still held belongs to the run.
+    static func lines(_ all: [ManagedSession.Line], after marker: UUID?) -> ArraySlice<ManagedSession.Line> {
+        guard let marker, let at = all.lastIndex(where: { $0.id == marker }) else { return all[...] }
+        return all[(at + 1)...]
     }
 
     /// Your last words, in memory only (never written), so words a session never took can be offered again.
@@ -739,7 +756,7 @@ public final class CompanionModel: ObservableObject {
     func updateFallback(_ change: (inout Fallback) -> Void) {
         let old = fallback.reason
         change(&fallback)
-        guard let say = Fallback.announcement(from: old, to: fallback.reason) else { return }
+        guard let say = Fallback.announcement(from: old, to: fallback.reason, localBrain: brain != nil) else { return }
         objectWillChange.send()
         show(toast: say, for: 6)
         Task { await parlar.speak(say) }

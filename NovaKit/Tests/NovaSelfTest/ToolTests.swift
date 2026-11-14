@@ -603,6 +603,13 @@ struct ToolTests {
         check(Fallback.announcement(from: nil, to: .offline)?.contains("offline") == true)
         check(Fallback.announcement(from: .manual, to: nil) == "Offline mode off. Claude's back.")
         check(Fallback.announcement(from: .offline, to: .offline) == nil) // no repeat
+        // No local brain (the default): it must never promise to answer locally.
+        for reason in [Fallback.Reason.offline, .usageLimit] {
+            let said = Fallback.announcement(from: nil, to: reason, localBrain: false) ?? ""
+            check(!said.isEmpty && !said.lowercased().contains("local") && !said.contains("myself"))
+        }
+        check(Fallback.announcement(from: .usageLimit, to: nil, localBrain: false) == "Claude's back.")
+        check(Fallback.announcement(from: nil, to: .manual, localBrain: false) == nil)
         let line = #"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit · resets Oct 28 at 4:30am"}]}}"#
         check(TranscriptParser.parse(line: line) == [.apiError("You've hit your weekly limit · resets Oct 28 at 4:30am")])
     }

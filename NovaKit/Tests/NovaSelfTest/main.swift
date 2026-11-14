@@ -67,6 +67,29 @@ struct ConversationTests {
         check(store.headline == "Got it.")
     }
 
+    /// A final caption with no words (heard, then nothing recognised) must still take the half-heard text down.
+    @MainActor func emptyFinalClearsThePartial() {
+        let store = ConversationStore()
+        store.apply(.caption(Caption(who: "user", text: "open the", session: nil, partial: true, call: nil)))
+        check(store.partial == "open the")
+        store.apply(.caption(Caption(who: "user", text: "  ", session: "s", partial: false, call: nil)))
+        check(store.partial == nil)
+        check(store.lines.isEmpty) // and no empty line is kept
+        store.apply(.caption(Caption(who: "user", text: "still talking", session: nil, partial: true, call: nil)))
+        store.apply(.caption(Caption(who: "agent", text: "", session: "s", partial: false, call: nil)))
+        check(store.partial == "still talking") // only your own final ends your partial
+    }
+
+    /// A voice-started run is found by the line before it, so it still works once the capped list has rolled over.
+    @MainActor func voiceRunLinesAreFoundByMarker() {
+        typealias L = ManagedSession.Line
+        let old = L(kind: .claude, text: "earlier"), you = L(kind: .you, text: "question"), reply = L(kind: .claude, text: "answer")
+        check(CompanionModel.lines([old, you, reply], after: old.id).map(\.text) == ["question", "answer"])
+        check(CompanionModel.lines([you, reply], after: nil).map(\.text) == ["question", "answer"]) // first run: no marker
+        check(CompanionModel.lines([you, reply], after: old.id).map(\.text) == ["question", "answer"]) // marker rolled off
+        check(CompanionModel.lines([old], after: old.id).isEmpty) // nothing came back
+    }
+
     @MainActor func keepsAtMostTheLimit() {
         let store = ConversationStore()
         for i in 0..<(ConversationStore.limit + 5) {
@@ -137,6 +160,20 @@ struct TranscriptTests {
         check(monitor.errorCount == 1)
         check(monitor.currentStep?.content == "y")
         check(monitor.progress == 0.5)
+    }
+
+    /// Nova switched off and on again follows the same session afresh instead of keeping the frozen view.
+    @MainActor func activityFollowsAgainAfterStop() {
+        let monitor = ActivityMonitor(locate: { _ in nil })
+        monitor.toolsFromHooks = true
+        monitor.track(session: "s1")
+        monitor.applyHook(.toolUse(id: "t1", name: "Bash", summary: "swift build"))
+        monitor.track(session: "s1")
+        check(monitor.tools.count == 1) // still being read: the same session again changes nothing
+        monitor.stop()
+        monitor.track(session: "s1")
+        check(monitor.tools.isEmpty) // stopped, then followed again: a fresh start
+        monitor.stop()
     }
 
     /// With hooks on, tools come only from the hook feed: the transcript's copy of the same call never counts twice,
@@ -1188,6 +1225,8 @@ current = "ParlarEventTests.decodesEveryIndicatorEvent"; ParlarEventTests().deco
 current = "ParlarEventTests.toleratesNewOrBrokenLines"; ParlarEventTests().toleratesNewOrBrokenLines()
 current = "ParlarEventTests.decodesTheStateReport"; do { try ParlarEventTests().decodesTheStateReport() } catch { failures.append("ParlarEventTests.decodesTheStateReport threw \(error)") }
 current = "ConversationTests.partialsAreReplacedThenFinalised"; ConversationTests().partialsAreReplacedThenFinalised()
+current = "ConversationTests.emptyFinalClearsThePartial"; ConversationTests().emptyFinalClearsThePartial()
+current = "ConversationTests.voiceRunLinesAreFoundByMarker"; ConversationTests().voiceRunLinesAreFoundByMarker()
 current = "ConversationTests.keepsAtMostTheLimit"; ConversationTests().keepsAtMostTheLimit()
 current = "TranscriptTests.readsToolCallsResultsAndContext"; TranscriptTests().readsToolCallsResultsAndContext()
 current = "TranscriptTests.mcpToolsReadByTheirShortName"; TranscriptTests().mcpToolsReadByTheirShortName()
@@ -1197,6 +1236,7 @@ current = "TranscriptTests.refusesSessionIdsThatAreNotIds"; TranscriptTests().re
 current = "TranscriptTests.tailerReadsOnlyNewCompleteLines"; do { try TranscriptTests().tailerReadsOnlyNewCompleteLines() } catch { failures.append("TranscriptTests.tailerReadsOnlyNewCompleteLines threw \(error)") }
 current = "TranscriptTests.activityFollowsATranscript"; TranscriptTests().activityFollowsATranscript()
 current = "TranscriptTests.activityTakesToolsFromHooks"; TranscriptTests().activityTakesToolsFromHooks()
+current = "TranscriptTests.activityFollowsAgainAfterStop"; TranscriptTests().activityFollowsAgainAfterStop()
 current = "LocatorTests.mapsTheNodeLauncherToTheNativeBinary"; do { try LocatorTests().mapsTheNodeLauncherToTheNativeBinary() } catch { failures.append("LocatorTests.mapsTheNodeLauncherToTheNativeBinary threw \(error)") }
 current = "CompanionTests.promptFollowsTheVoicePhase"; CompanionTests().promptFollowsTheVoicePhase()
 current = "CompanionTests.dotMatrixLightsFromTheMiddleRowOut"; CompanionTests().dotMatrixLightsFromTheMiddleRowOut()

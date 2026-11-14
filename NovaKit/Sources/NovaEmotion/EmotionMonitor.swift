@@ -61,10 +61,10 @@ public final class EmotionMonitor: ObservableObject {
 
     func read() {
         let modified = (try? FileManager.default.attributesOfItem(atPath: path.path))?[.modificationDate] as? Date
-        if modified == nil { mood = .neutral; return }
+        if modified == nil { if mood != .neutral { mood = .neutral }; return }
         if modified == lastModified {
             // Let a stale mood fade back to neutral even when the file stops changing.
-            if let at = lastModified, Date().timeIntervalSince(at) > Mood.freshFor { mood = .neutral }
+            if let at = lastModified, Date().timeIntervalSince(at) > Mood.freshFor, mood != .neutral { mood = .neutral }
             return
         }
         lastModified = modified
@@ -140,7 +140,7 @@ public final class EngineMonitor: ObservableObject {
     func read() {
         let file = folder.appendingPathComponent("state.json")
         let modified = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
-        guard let modified else { status = nil; return }
+        guard let modified else { if status != nil { status = nil }; return }
         guard modified != lastModified, let data = try? Data(contentsOf: file) else { return }
         lastModified = modified
         let version = (try? String(contentsOf: folder.appendingPathComponent("VERSION"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)

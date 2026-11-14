@@ -83,9 +83,9 @@ public final class ConversationStore: ObservableObject {
             partial = text.isEmpty ? nil : text
             return
         }
-        guard !text.isEmpty else { return }
         let speaker = Line.Speaker(rawValue: caption.who) ?? .agent
-        if speaker == .user { partial = nil }
+        if speaker == .user { partial = nil } // also for a final with no words, or the half-heard text stays up
+        guard !text.isEmpty else { return }
         lines.append(Line(id: UUID(), speaker: speaker, text: text, session: caption.session, at: Date()))
         if lines.count > Self.limit { lines.removeFirst(lines.count - Self.limit) }
         scheduleSave()

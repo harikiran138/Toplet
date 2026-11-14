@@ -77,7 +77,9 @@ public final class ActivityMonitor: ObservableObject {
 
     /// Follows one session; nil stops following.
     public func track(session: String?) {
-        guard session != sessionID else { return }
+        // The same session again is nothing to do, unless stop() ended the reading: then follow it afresh, or the
+        // plan, title and milestones stay frozen after Nova is switched off and on.
+        guard session != sessionID || (session != nil && timer == nil) else { return }
         reset()
         sessionID = session
         guard let session else { return }
