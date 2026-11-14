@@ -217,6 +217,32 @@ struct ToolTests {
         check(args.contains("what time is it") && args.contains("--strict-mcp-config")) // no MCP servers, no settings
         let attrs = try? FileManager.default.attributesOfItem(atPath: model.ownSessionFolder.path)
         check((attrs?[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+        // A project opened in the Run tab is never used for a voice turn nobody clicked, trusted or not.
+        let project = tmp.appendingPathComponent("project")
+        try? FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        model.managed.use(folder: project)
+        model.managed.setTrust(true)
+        let before = model.managed.lines.count
+        await model.answerWithBrain("delete the build folder")
+        check(model.managed.folder == project && model.managed.lines.count == before && !model.managed.isRunning)
+        check(model.toast?.contains("didn't send it there") == true)
+        // Back on Nova's own folder, trust switched on by hand is turned off before a voice turn.
+        model.managed.use(folder: model.ownSessionFolder)
+        model.managed.setTrust(true)
+        await model.answerWithBrain("what time is it")
+        check(!model.managed.trustFolderConfig)
+        for _ in 0..<50 where model.managed.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+        // Only real requests reach Claude; acknowledgements, fragments and small talk never start a turn.
+        check(CompanionModel.worthAskingClaude("what time is it") && CompanionModel.worthAskingClaude("fix the login test"))
+        check(!CompanionModel.worthAskingClaude("okay") && !CompanionModel.worthAskingClaude("yeah sure")
+              && !CompanionModel.worthAskingClaude("hmm") && !CompanionModel.worthAskingClaude("why"))
+        let count = model.managed.lines.count
+        await model.answerWithBrain("okay thanks")
+        check(model.managed.lines.count == count && !model.managed.isRunning)
+        // The switch off: nothing is sent, and the notch says why.
+        model.settings.askClaudeWhenNoSession = false
+        await model.answerWithBrain("what is the weather today")
+        check(model.managed.lines.count == count && model.toast?.contains("Ask Claude when no session listens") == true)
     }
 
     @MainActor func localTurnsRunTheToolAndSpeak() async {

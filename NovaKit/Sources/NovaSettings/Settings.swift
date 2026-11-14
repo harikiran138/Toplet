@@ -35,6 +35,8 @@ public final class NovaSettings: ObservableObject {
     @Published public var keepVoiceOn: Bool { didSet { defaults.set(keepVoiceOn, forKey: Keys.keepVoiceOn) } }
     /// Open a new Claude session by itself when you ask for new work while the current one is busy.
     @Published public var autoNewSession: Bool { didSet { defaults.set(autoNewSession, forKey: Keys.autoNewSession) } }
+    /// When no Claude Code session takes a spoken question or instruction, Nova asks Claude itself (its own session).
+    @Published public var askClaudeWhenNoSession: Bool { didSet { defaults.set(askClaudeWhenNoSession, forKey: Keys.askClaudeWhenNoSession) } }
     /// The voice personality you chose, kept here too so a rewritten parlar config gets it back at launch.
     @Published public var voicePersona: String { didSet { defaults.set(voicePersona, forKey: Keys.voicePersona) } }
 
@@ -66,6 +68,7 @@ public final class NovaSettings: ObservableObject {
         static let autoExpand = "autoExpandOnFailure"
         static let autoRefocus = "autoRefocus"
         static let autoNewSession = "autoNewSession"
+        static let askClaudeWhenNoSession = "askClaudeWhenNoSession"
         static let keepVoiceOn = "keepVoiceOn"
         static let voicePersona = "voicePersona"
     }
@@ -75,7 +78,7 @@ public final class NovaSettings: ObservableObject {
         defaults.register(defaults: [
             Keys.followFocus: true, Keys.holdFn: false, Keys.autoStart: false,
             Keys.scale: 1.0, Keys.glassStyle: "liquid", Keys.glassTint: 0.55, Keys.keepHistory: true,
-            Keys.miniMode: false, Keys.faceOnPill: false, Keys.autoCollapse: true, Keys.autoExpand: true, Keys.autoRefocus: true, Keys.autoNewSession: true, Keys.keepVoiceOn: true,
+            Keys.miniMode: false, Keys.faceOnPill: false, Keys.autoCollapse: true, Keys.autoExpand: true, Keys.autoRefocus: true, Keys.autoNewSession: true, Keys.askClaudeWhenNoSession: true, Keys.keepVoiceOn: true,
         ])
         parlarPath = defaults.string(forKey: Keys.parlarPath) ?? ""
         holdFnToTalk = defaults.bool(forKey: Keys.holdFn)
@@ -91,6 +94,7 @@ public final class NovaSettings: ObservableObject {
         autoExpandOnFailure = defaults.bool(forKey: Keys.autoExpand)
         autoRefocus = defaults.bool(forKey: Keys.autoRefocus)
         autoNewSession = defaults.bool(forKey: Keys.autoNewSession)
+        askClaudeWhenNoSession = defaults.bool(forKey: Keys.askClaudeWhenNoSession)
         keepVoiceOn = defaults.bool(forKey: Keys.keepVoiceOn)
         voicePersona = defaults.string(forKey: Keys.voicePersona) ?? ""
     }

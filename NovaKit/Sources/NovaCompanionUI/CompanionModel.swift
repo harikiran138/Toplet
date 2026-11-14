@@ -441,18 +441,40 @@ public final class CompanionModel: ObservableObject {
     /// account) answers, and the reply is shown and spoken. Works without Claude Code open in any window.
     func askOwnSession(_ text: String) {
         guard !isReadOnly else { return }
+        // Only real requests start a Claude turn on your plan: "okay", "yeah", a fragment or small talk never do.
+        guard Self.worthAskingClaude(text) else { return }
+        guard settings.askClaudeWhenNoSession else {
+            show(toast: "No Claude Code session is listening. Open one, or switch on “Ask Claude when no session listens” in Settings › Nova.", for: 6)
+            return
+        }
         guard !managed.isRunning else {
             show(toast: "Nova's Claude session is still answering. Say it again in a moment.", for: 5)
             return
         }
+        // Only ever Nova's private folder, never a project you opened in the Run tab: a turn nobody clicked must not
+        // reach a project's files, its trusted settings or its MCP servers. A project session stays untouched.
+        let folder = ownSessionFolder
+        if let open = managed.folder, open.standardizedFileURL != folder.standardizedFileURL {
+            show(toast: "No Claude Code session took that, and Nova's Claude session is open on \(open.lastPathComponent), so Nova didn't send it there.", for: 6)
+            return
+        }
         if managed.folder == nil {
-            let folder = ownSessionFolder
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             managed.use(folder: folder)
         }
+        if managed.trustFolderConfig { managed.setTrust(false) } // voice never loads folder settings or MCP servers
         voiceRunStart = managed.lines.count
         show(toast: "No Claude Code session is open, so Nova is asking Claude itself.", for: 4)
         managed.send(text + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)")
+    }
+
+    /// A question or an instruction of at least three words; everything else stays on your Mac.
+    static func worthAskingClaude(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: \.isWhitespace).count
+        switch Intent.of(text) {
+        case .question, .instruction, .statusQuestion: return words >= 3
+        default: return false
+        }
     }
 
     /// A voice-started run ended: show and speak Claude's reply. A run waiting for your approval speaks later.

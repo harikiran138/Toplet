@@ -77,6 +77,15 @@ struct NovaSettingsPage: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Toggle(isOn: $settings.askClaudeWhenNoSession) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Ask Claude when no session listens")
+                        Text("With no Claude Code session open, Nova sends your spoken questions and instructions to its own Claude session and speaks the answer. Short replies like “okay” are never sent.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Ask Claude when no session listens"))
                 TextField("Custom parlar path", text: $settings.parlarPath, prompt: Text("Found automatically"))
                     .settingsHighlight(id: highlightID("Custom parlar path"))
             } header: {
