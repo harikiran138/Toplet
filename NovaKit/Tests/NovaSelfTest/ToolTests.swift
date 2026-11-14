@@ -77,6 +77,7 @@ struct ToolTests {
         await theGateAsksForEverythingButSafe()
         phrasesAreExactAndSafeOnly()
         await localTurnsRunTheToolAndSpeak()
+        await voiceWithNoSessionAsksNovasOwnClaude()
         await unclaimedTurnsGoToTheBrain()
         await theGateTakesOnlySureSafeCommands()
         await everydayToolsReadAndActSafely()
@@ -181,6 +182,41 @@ struct ToolTests {
         check(Set(p.values.map(\.tool)).allSatisfy { NovaTools.tier(of: $0) == .safe }) // no sentence reaches a risky tool
         check(p.keys.allSatisfy { $0 == ToolPhrase.key($0) }) // keys are already in parlar's normal form
         check(ToolPhrase.key("  What's  the VOLUME? ") == "whats the volume" && ToolPhrase.key("Google-Chrome.") == "google chrome")
+    }
+
+    /// No Claude Code session takes the turn and Nova has no local brain: Nova's own session (a fake `claude` here,
+    /// never the real one) gets the words in Nova's private folder, and the reply is shown and spoken.
+    @MainActor func voiceWithNoSessionAsksNovasOwnClaude() async {
+        var calls: [[String]] = []
+        let parlar = ParlarClient(pathOverride: { "/nonexistent" })
+        parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
+        let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
+        model.managed.metrics = nil
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("nova-own-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        model.ownSessionFolder = tmp.appendingPathComponent("Workspace")
+        let fake = tmp.appendingPathComponent("claude")
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' "$@" > "\(tmp.path)/args.txt"
+        echo '{"type":"system","subtype":"init","cwd":"x","session_id":"fake-1","tools":[]}'
+        echo '{"type":"assistant","message":{"model":"claude-haiku-5-5","content":[{"type":"text","text":"It is ten past ten."}]}}'
+        echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.001,"session_id":"fake-1","permission_denials":[]}'
+        """
+        try? script.write(to: fake, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+        model.managed.claudeBinary = fake
+        check(model.brain == nil) // the default: no local brain
+        await model.answerWithBrain("what time is it")
+        check(model.managed.folder == model.ownSessionFolder) // Nova's own private folder, not a project
+        for _ in 0..<50 where model.managed.isRunning || calls.last?.first != "speak" { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(calls.last == ["speak", "It is ten past ten."])
+        check(model.toast == "It is ten past ten.")
+        let args = (try? String(contentsOf: tmp.appendingPathComponent("args.txt"), encoding: .utf8)) ?? ""
+        check(args.contains("what time is it") && args.contains("--strict-mcp-config")) // no MCP servers, no settings
+        let attrs = try? FileManager.default.attributesOfItem(atPath: model.ownSessionFolder.path)
+        check((attrs?[.posixPermissions] as? NSNumber)?.intValue == 0o700)
     }
 
     @MainActor func localTurnsRunTheToolAndSpeak() async {

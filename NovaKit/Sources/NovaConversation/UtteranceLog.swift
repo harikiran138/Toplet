@@ -51,6 +51,8 @@ public struct UtteranceTracker: Sendable {
         var capturedAt: Date
         var session: String?
         var delivered: Date?
+        var routedAt: Date?
+        var offered = false
     }
 
     public let run: String
@@ -92,6 +94,7 @@ public struct UtteranceTracker: Sendable {
     public mutating func routed(_ id: String, session: String?, known: Bool = true, at: Date) -> [UtteranceEvent] {
         guard let i = open.firstIndex(where: { $0.id == id }) else { return [] }
         open[i].session = session
+        if known, session != nil { open[i].routedAt = at }
         let start = open[i].capturedAt
         var out = [line(id, .routed, at, session: known ? session : nil, since: start)]
         if known, session == nil {
@@ -120,6 +123,24 @@ public struct UtteranceTracker: Sendable {
         let u = open.remove(at: i)
         return [line(u.id, .replied, at, session: u.session, since: u.capturedAt),
                 line(u.id, .outcome, at, session: u.session, since: u.capturedAt, outcome: .replied)]
+    }
+
+    /// Words parlard routed to a session that has not taken them: offered once each so they are never lost in
+    /// silence. A session that is no longer attached is reported after `closedAfter`; one still attached (it may
+    /// be busy, and voice only goes in at a tool boundary) after `waitingAfter`. Marks what it returns as offered.
+    public static let closedAfter: TimeInterval = 20
+    public static let waitingAfter: TimeInterval = 90
+
+    public mutating func undeliveredToOffer(attached: Set<String>, now: Date) -> [(id: String, session: String, closed: Bool)] {
+        var out: [(id: String, session: String, closed: Bool)] = []
+        for i in open.indices where open[i].delivered == nil && !open[i].offered {
+            guard let s = open[i].session, let at = open[i].routedAt else { continue }
+            let closed = !attached.contains(s)
+            guard now.timeIntervalSince(at) >= (closed ? Self.closedAfter : Self.waitingAfter) else { continue }
+            open[i].offered = true
+            out.append((open[i].id, s, closed))
+        }
+        return out
     }
 
     /// Utterances waiting longer than `giveUpAfter` end as `stale`.
@@ -162,6 +183,15 @@ public final class UtteranceLog {
     public func resent(_ id: String, session: String?, at: Date = Date()) { write(tracker.resent(id, session: session, at: at)); startTicking() }
     public func delivered(at: Date) { write(tracker.delivered(at: at)) }
     public func replied(at: Date) { write(tracker.replied(at: at)) }
+    /// Called on every 10 s tick while words are waiting: the session ids parlard knows now, and what to do with
+    /// words a session has not taken (see `UtteranceTracker.undeliveredToOffer`).
+    public var attachedSessions: () -> Set<String> = { [] }
+    public var onUndelivered: (_ id: String, _ session: String, _ closed: Bool) -> Void = { _, _, _ in }
+
+    public func offerUndelivered(now: Date = Date()) {
+        for u in tracker.undeliveredToOffer(attached: attachedSessions(), now: now) { onUndelivered(u.id, u.session, u.closed) }
+    }
+
     public func expire(now: Date = Date()) {
         write(tracker.expire(now: now))
         if tracker.openCount == 0 { tick?.invalidate(); tick = nil }
@@ -170,7 +200,10 @@ public final class UtteranceLog {
     private func startTicking() {
         guard tick == nil else { return }
         tick = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.expire() }
+            MainActor.assumeIsolated {
+                self?.offerUndelivered()
+                self?.expire()
+            }
         }
     }
 

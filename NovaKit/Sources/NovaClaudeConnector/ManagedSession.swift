@@ -71,7 +71,7 @@ public final class ManagedSession: ObservableObject {
     @Published public private(set) var lines: [Line] = []
     @Published public internal(set) var pending: [Denial] = []
     @Published public private(set) var totalCost: Double = 0
-    @Published public private(set) var claudeBinary: URL?
+    @Published public internal(set) var claudeBinary: URL? // internal(set): the self-test points it at a fake claude
     /// The chosen folder's own Claude configuration, if it has any.
     @Published public private(set) var folderConfig = FolderConfig()
     /// Load the folder's settings and MCP servers. Off until you agree.

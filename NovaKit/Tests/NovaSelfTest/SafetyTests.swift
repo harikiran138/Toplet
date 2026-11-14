@@ -328,9 +328,10 @@ struct SafetyTests {
         let model = Self.makeModel(readOnly: true, parlar: ParlarClient(pathOverride: { "/nonexistent" }))
         guard let data = try? LiveFrame.encoder.encode(LiveFrame(model: model)),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { check(false); return }
-        for key in ["v", "phase", "headline", "emotion", "intensity", "accent", "levels", "voiceLevel", "micMuted", "voiceActive", "face", "label"] {
+        for key in ["v", "phase", "headline", "emotion", "intensity", "accent", "levels", "voiceLevel", "micMuted", "voiceActive", "face", "label", "lost"] {
             check(o[key] != nil)
         }
+        check(o["lost"] as? Bool == false) // nothing waiting for Resend
         check(o["v"] as? Int == 1)
         check((o["accent"] as? [Double])?.count == 3)
         check(o["phase"] is String && o["micMuted"] is Bool && o["levels"] is [Double])
@@ -499,6 +500,7 @@ struct EventLogTests {
         droppedEmptyAndUnknownRouting()
         duplicatesAndStaleTurns()
         fileHasNoWordsAndIsPrivate()
+        undeliveredWordsAreOfferedOnce()
         detailsOpenFromTheMiniPill()
         #if !NOVA_FAULTS
         faultsAreNotInThisBuild()
@@ -520,6 +522,36 @@ struct EventLogTests {
         check(t.openCount == 0)
         let seqs = (c.lines + r + d + a).map(\.seq)
         check(seqs == [1, 2, 3, 4, 5]) // no gaps
+    }
+
+    /// Words routed to a session that never took them are offered once: after 20 s when that session is closed,
+    /// after 90 s when it is still attached (it may be busy). Delivered or unrouted words are never offered.
+    func undeliveredWordsAreOfferedOnce() {
+        var t = UtteranceTracker(run: "r3")
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let closed = t.captured(text: "run the tests again", at: t0)
+        _ = t.routed(closed.id, session: "gone", at: t0)
+        let busy = t.captured(text: "and then commit it", at: t0)
+        _ = t.routed(busy.id, session: "live", at: t0)
+        let fine = t.captured(text: "thanks", at: t0)
+        _ = t.routed(fine.id, session: "live", at: t0)
+        let unknown = t.captured(text: "what now", at: t0)
+        _ = t.routed(unknown.id, session: "live", known: false, at: t0)
+        _ = t.delivered(at: t0.addingTimeInterval(1)) // the oldest waiting one ("run the tests again") was delivered
+        let attached: Set<String> = ["live"]
+        check(t.undeliveredToOffer(attached: attached, now: t0.addingTimeInterval(19)).isEmpty)
+        // closed was delivered, so nothing for "gone"; nothing for "live" before 90 s
+        check(t.undeliveredToOffer(attached: attached, now: t0.addingTimeInterval(30)).isEmpty)
+        let late = t.undeliveredToOffer(attached: attached, now: t0.addingTimeInterval(91))
+        check(late.map(\.id) == [busy.id, fine.id] && late.allSatisfy { !$0.closed && $0.session == "live" })
+        check(t.undeliveredToOffer(attached: attached, now: t0.addingTimeInterval(120)).isEmpty) // offered once
+
+        var u = UtteranceTracker(run: "r4")
+        let c = u.captured(text: "open the pull request", at: t0)
+        _ = u.routed(c.id, session: "gone", at: t0)
+        check(u.undeliveredToOffer(attached: ["live"], now: t0.addingTimeInterval(19)).isEmpty)
+        let off = u.undeliveredToOffer(attached: ["live"], now: t0.addingTimeInterval(21))
+        check(off.count == 1 && off[0].closed && off[0].session == "gone")
     }
 
     func droppedEmptyAndUnknownRouting() {

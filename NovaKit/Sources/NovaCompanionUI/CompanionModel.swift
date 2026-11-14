@@ -135,6 +135,14 @@ public final class CompanionModel: ObservableObject {
             publisher.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         }
         parlar.events.sink { [weak self] event in self?.receive(event) }.store(in: &bag)
+        // Nova's own session finished a turn you spoke: say the answer.
+        managed.$isRunning.removeDuplicates().dropFirst().filter { !$0 }
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.finishVoiceRun() } }.store(in: &bag)
+        // Words routed to a session that never took them: offered with Resend instead of lost in silence.
+        if !isReadOnly {
+            self.events.attachedSessions = { [weak parlar] in Set(parlar?.sessions.compactMap(\.session) ?? []) }
+            self.events.onUndelivered = { [weak self] id, session, closed in self?.offerUndelivered(id: id, session: session, closed: closed) }
+        }
         // Timing and instant answers use every event with its arrival time.
         parlar.timedEvents.sink { [weak self] pair in self?.hear(pair.0, at: pair.1) }.store(in: &bag)
         activity.timeline.sink { [weak self] event in
@@ -304,6 +312,7 @@ public final class CompanionModel: ObservableObject {
         }
         guard case let .caption(c) = event, c.who == "user", !c.partial else { return }
         let id = events.captured(text: c.text, at: at)
+        rememberSpeech(id, c.text)
         #if NOVA_FAULTS
         if Faults.on(.restart) { exit(75) }
         #endif
@@ -417,12 +426,82 @@ public final class CompanionModel: ObservableObject {
         }
     }
 
+    /// Where Nova's own Claude session runs when no Claude Code session is open: a private, empty folder, so
+    /// Claude can not touch a project without an approval you give on screen.
+    public static var defaultOwnSessionFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Nova/Workspace")
+    }
+
+    var ownSessionFolder = CompanionModel.defaultOwnSessionFolder
+
+    /// Index into `managed.lines` where the current spoken turn began; nil when the run was not started by voice.
+    private var voiceRunStart: Int?
+
+    /// Voice with no Claude Code session to take it: Nova's own session (the signed-in `claude` tool, your
+    /// account) answers, and the reply is shown and spoken. Works without Claude Code open in any window.
+    func askOwnSession(_ text: String) {
+        guard !isReadOnly else { return }
+        guard !managed.isRunning else {
+            show(toast: "Nova's Claude session is still answering. Say it again in a moment.", for: 5)
+            return
+        }
+        if managed.folder == nil {
+            let folder = ownSessionFolder
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            managed.use(folder: folder)
+        }
+        voiceRunStart = managed.lines.count
+        show(toast: "No Claude Code session is open, so Nova is asking Claude itself.", for: 4)
+        managed.send(text + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)")
+    }
+
+    /// A voice-started run ended: show and speak Claude's reply. A run waiting for your approval speaks later.
+    func finishVoiceRun() {
+        guard let start = voiceRunStart, start <= managed.lines.count else { return }
+        guard managed.pending.isEmpty else { return } // the approval dialog is up; the resumed run ends here again
+        voiceRunStart = nil
+        let reply = managed.lines.dropFirst(start).filter { $0.kind == .claude }.map(\.text).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reply.isEmpty else {
+            let failed = managed.lines.dropFirst(start).contains { $0.kind == .error }
+            show(toast: failed ? "Nova couldn't reach Claude. Check Settings › Nova › Connections." : "Claude had nothing to say to that.", for: 5)
+            return
+        }
+        show(toast: reply, for: 15)
+        Task { await parlar.speak(String(reply.prefix(500))) }
+    }
+
+    /// Your last words, in memory only (never written), so words a session never took can be offered again.
+    private var recentSpeech: [(id: String, text: String)] = []
+
+    func rememberSpeech(_ id: String, _ text: String) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        recentSpeech.append((id, text))
+        if recentSpeech.count > 20 { recentSpeech.removeFirst(recentSpeech.count - 20) }
+    }
+
+    /// parlard routed these words to a session that has not taken them: keep them on screen with Resend.
+    /// A closed session will never take them; an open one may still (it takes voice at a tool boundary).
+    func offerUndelivered(id: String, session: String, closed: Bool) {
+        guard droppedSpeech == nil, let text = recentSpeech.first(where: { $0.id == id })?.text else { return }
+        droppedID = id
+        droppedSpeech = text
+        let name = parlar.sessions.first { $0.session == session }.map { URL(fileURLWithPath: $0.cwd).lastPathComponent } ?? "that session"
+        show(toast: closed ? "Your words went to a session that's closed, so Claude never got them. Resend?"
+                           : "\(name) hasn't taken your words yet (it may still be busy). Resend to the session in focus?", for: 8)
+        NovaLog.voice.notice("an utterance was not delivered (\(closed ? "session closed" : "session not taking it", privacy: .public)); offered to resend")
+    }
+
     /// Puts focus back and sends your exact words once. Duplicate-safe: the offer is cleared first.
     public func resendDropped() {
         guard let text = droppedSpeech else { return }
         droppedSpeech = nil
         Task {
-            let target = parlar.lastFocusedSession ?? (parlar.sessions.count == 1 ? parlar.sessions[0].session : nil)
+            let attached = Set(parlar.sessions.compactMap(\.session))
+            // The session in focus now first; then the last focused one if it is still there; then the only one.
+            let target = parlar.focusedSession?.session
+                ?? parlar.lastFocusedSession.flatMap { attached.contains($0) ? $0 : nil }
+                ?? (parlar.sessions.count == 1 ? parlar.sessions[0].session : nil)
             guard let target else { show(toast: "Pick a session in Session ▾ first, then say it again.", for: 6); return }
             await parlar.focus(target)
             let ok = await parlar.send(text: text)
@@ -574,8 +653,8 @@ public final class CompanionModel: ObservableObject {
         }
         pendingApproval = nil // a question answers only the very next turn
         guard let brain else {
-            // No local brain: a turn no Claude session took is only reported, never guessed at.
-            show(toast: "No Claude session took that. Focus a session and say it again.", for: 5)
+            // No local brain and no Claude Code session took the turn: Nova asks Claude itself, on your account.
+            askOwnSession(text)
             return
         }
         let decision = await brain.decide(text)

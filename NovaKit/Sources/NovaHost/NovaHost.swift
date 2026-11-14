@@ -164,7 +164,12 @@ public final class NovaHost {
         case "voice": model.toggleVoice()
         case "mute": model.toggleMute()
         case "details": toggleDetails()
-        case "dismiss": model.dismissToast()
+        case "dismiss":
+            model.dismissToast()
+            model.dismissDropped() // closing the offer about words a session never took clears it too
+        case "resend":
+            model.dismissToast()
+            model.resendDropped()
         default: break
         }
     }
@@ -282,6 +287,8 @@ public struct LiveFrame: Encodable, Equatable {
     public var headline: String
     public var status: String?
     public var toast: String?
+    /// Words a session never took are waiting with Resend (`CompanionModel.droppedSpeech`).
+    public var lost: Bool?
     public var emotion: String
     public var intensity: Double
     public var accent: [Double]
@@ -306,6 +313,7 @@ public struct LiveFrame: Encodable, Equatable {
         headline = model.headline
         status = model.status
         toast = model.toast
+        lost = model.droppedSpeech != nil
         emotion = mood.emotion
         intensity = mood.intensity
         accent = [Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent)]

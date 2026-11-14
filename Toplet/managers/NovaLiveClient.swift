@@ -11,6 +11,8 @@ struct NovaFrame: Decodable, Equatable {
     var status: String?
     /// Nova's notice (an offline answer, code included, or an approval question). Missing from older Nova builds.
     var toast: String?
+    /// True while words a session never took wait for Resend. Missing from older frames.
+    var lost: Bool?
     var emotion: String
     var intensity: Double
     var accent: [Double]
@@ -32,7 +34,7 @@ struct NovaFrame: Decodable, Equatable {
 
 /// What the notch can ask Nova to do.
 enum NovaCommand: String {
-    case voice, mute, details, dismiss
+    case voice, mute, details, dismiss, resend
 }
 
 /// Keeps the latest frame of the Nova running inside Toplet (`NovaIntegration`) and sends the notch's buttons to it.

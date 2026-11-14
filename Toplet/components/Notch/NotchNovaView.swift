@@ -49,7 +49,8 @@ struct NotchNovaView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.7))
                         .lineLimit(1)
-                    NovaToastCard(text: toast, accent: accent, scrollGestureToken: scrollGestureToken) {
+                    NovaToastCard(text: toast, accent: accent, scrollGestureToken: scrollGestureToken,
+                                  resend: frame.lost == true ? { nova.send(.resend) } : nil) {
                         nova.send(.dismiss)
                     }
                 } else {
@@ -136,6 +137,8 @@ private struct NovaToastCard: View {
     let text: String
     let accent: Color
     let scrollGestureToken: UUID
+    /// Shown when your words never reached a session: sends them again to the session in focus.
+    var resend: (() -> Void)? = nil
     let dismiss: () -> Void
 
     var body: some View {
@@ -162,11 +165,12 @@ private struct NovaToastCard: View {
                     }
                 }
                 .textSelection(.enabled)
-                .padding(.trailing, 44)
+                .padding(.trailing, resend == nil ? 44 : 64)
                 .padding(8)
             }
             .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
             HStack(spacing: 2) {
+                if let resend { cardButton("Resend", icon: "arrow.clockwise", action: resend) }
                 cardButton("Copy", icon: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
