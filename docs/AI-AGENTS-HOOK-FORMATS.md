@@ -82,7 +82,7 @@ MEASURED here (macOS 27.2, `run_hooks.sh`): live server round trip with byte-exa
 - Idempotent: if every entry is already present nothing is written and no backup is made.
 - Ownership: **exact command string** = installed. Additionally the signature (Atoll's `{"v":1,"agent":"<agent>","ppid":%s}` header + `/usr/bin/nc` + the socket check) marks Atoll's own older-version or other-socket entries as **stale**: install replaces them (so events are never delivered twice), uninstall removes them. User hooks, including ones on the same events or inside the same group, are never touched; our handler inside a user's group is removed alone and the group stays.
 - Uninstall removes only emptied containers it emptied itself (group, event key, `hooks` key). A `{}` file stays behind if Atoll had created it.
-- `state()` = exact match per event: all 17 / 12 = installed, some = partial (`detailedState()`), none = not installed; unreadable files are reported (`unreadable`) and mapped to "not installed" in `HooksState`, never thrown.
+- `state()` = exact match per event: all 18 / 12 = installed, some = partial (`detailedState()`), none = not installed; unreadable files are reported (`unreadable`) and mapped to "not installed" in `HooksState`, never thrown.
 
 Known limits: whitespace normalisation as above; hard links and extended attributes/ACLs of the original are not preserved (rename replaces the inode); two writers racing between the final check and `rename` can still lose an update (microseconds); a `~/.claude` that did not exist is created (0700).
 

@@ -10,8 +10,8 @@ New files (all under `Toplet/`, picked up by the synchronized group and by `loca
 
 | File | Purpose |
 |---|---|
-| `managers/Agents/*.swift` (28 files) | Core + Hooks, copied from `AtollAgents/Core` and `AtollAgents/Hooks` by `local/sync-agents.sh` |
-| `components/Notch/Agents/*.swift` (12 files) | UI, copied from `AtollAgents/UI` (without the snapshot harness) |
+| `managers/Agents/*.swift` (30 files) | Core + Hooks, copied from `AtollAgents/Core` and `AtollAgents/Hooks` by `local/sync-agents.sh` |
+| `components/Notch/Agents/*.swift` (13 files) | UI, copied from `AtollAgents/UI` (without the snapshot harness) |
 | `managers/AgentsIntegration.swift` | `AgentsRuntime` (lifecycle, settings to center, diagnostics log), `AgentsClosedModel`, `AgentsLog` |
 | `components/Notch/NotchAgentsHost.swift` | `NotchAgentsHostView` (the tab) and `AgentsClosedLiveActivity` (closed-notch wing) |
 | `components/Settings/AIAgentsSettings.swift` | the "AI Agents" settings page |
@@ -61,9 +61,9 @@ Uninstall: Settings > AI Agents > "Uninstall hooks...". Only entries carrying At
 
 ## 5. Diagnostics (no content)
 
-`os_log` subsystem `com.ebullioscopic.Atoll`, category `agents`:
+`os_log` subsystem `app.toplet.Toplet`, category `agents`:
 
-    /usr/bin/log show --last 5m --predicate 'subsystem == "com.ebullioscopic.Atoll" AND category == "agents"' --style compact
+    /usr/bin/log show --last 5m --predicate 'subsystem == "app.toplet.Toplet" AND category == "agents"' --style compact
 
 Lines: `start timeout=15 passive=yes indicator=yes`, `sessions=3 live=1 passive=2 claude=3 codex=0 pending=0 unseen=0 listening=yes`, `session agent=claude status=running via=hook|passive`, `event kind=PermissionRequest agent=claude`, `approvals-closed count=1`, `sessions-removed count=N`, `restart reason=settings`, `stop`, `stop reason=quit`. No prompts, commands, titles, paths or session ids. (`event kind=` is derived from the center's state, since the engine's private ingest path is not exposed.) There is no debug dump and no test hook that answers an approval.
 
