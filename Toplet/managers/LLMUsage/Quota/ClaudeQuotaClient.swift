@@ -114,6 +114,9 @@ struct ClaudeQuotaClient {
     }
 
     func fetchLimits() async -> Limits {
+        // Supported path first: the signed-in `claude` tool reports the limits itself (no token handling).
+        if let cli = await ClaudeCLIUsage.fetchLimits(), cli.session != nil || cli.week != nil { return cli.limits }
+        // Fallback (older claude without /usage): the OAuth usage endpoint with Claude Code's own token, read-only.
         guard let creds = await currentCredentials() else { return Self.noLimits }
         switch await attemptFetch(creds) {
         case .success(let limits):

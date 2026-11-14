@@ -44,6 +44,33 @@ final class NovaIntegration: ObservableObject {
 
     @Published private(set) var state: State = .off
 
+    // MARK: Connections (shown in Settings › Nova)
+
+    /// True while Nova's tool list follows live Claude Code hooks (see `connectHooks`).
+    @Published private(set) var liveToolFeed = false
+    /// The Claude account the `claude` tool is signed in with; nil until checked or when `claude` is missing.
+    @Published private(set) var claudeAccount: ClaudeAccountStatus?
+    /// Your plan limits as `claude /usage` reports them, from the last check.
+    @Published private(set) var claudeLimits: ClaudeCLIUsagePayload?
+    @Published private(set) var lastConnectionCheck: Date?
+    @Published private(set) var isCheckingConnections = false
+
+    /// Asks the signed-in `claude` tool for the account and the limits, and parlard whether it answers.
+    func checkConnections() {
+        guard !isCheckingConnections else { return }
+        isCheckingConnections = true
+        refreshWake()
+        Task { @MainActor in
+            async let account = ClaudeCLIUsage.accountStatus()
+            async let limits = ClaudeCLIUsage.fetchLimits()
+            claudeAccount = await account
+            claudeLimits = await limits
+            lastConnectionCheck = Date()
+            isCheckingConnections = false
+            NovaIntegrationLog.note("connections: claude \(claudeAccount?.loggedIn == true ? "signed in" : "not signed in"), limits \(claudeLimits == nil ? "unavailable" : "read"), voice \(daemonAnswering ? "up" : "down"), live tools \(liveToolFeed ? "on" : "off")")
+        }
+    }
+
     /// Built once and reused: building it starts nothing, `start()` does.
     private lazy var host: NovaHost = {
         let host = NovaHost()
@@ -241,6 +268,7 @@ extension NovaIntegration {
                     center.onHookEvent = on ? { [weak self] ev in self?.forwardHook(ev) } : nil
                     guard on != self.host.activity.toolsFromHooks else { return }
                     self.host.activity.toolsFromHooks = on
+                    self.liveToolFeed = on
                     NovaIntegrationLog.note("tools from \(on ? "hooks" : "transcript")")
                 }
             }
@@ -251,6 +279,7 @@ extension NovaIntegration {
         hookCenter?.onHookEvent = nil
         hookCenter = nil
         host.activity.toolsFromHooks = false
+        liveToolFeed = false
     }
 
     private func forwardHook(_ ev: AgentEvent) {

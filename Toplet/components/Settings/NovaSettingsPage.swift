@@ -38,6 +38,30 @@ struct NovaSettingsPage: View {
             }
 
             Section {
+                LabeledContent("Claude account", value: accountText)
+                LabeledContent("Session limit (5 hours)", value: limitText(integration.claudeLimits?.session))
+                LabeledContent("Weekly limit", value: limitText(integration.claudeLimits?.week))
+                LabeledContent("Voice (parlard)", value: integration.daemonAnswering ? "Connected" : "Not answering")
+                LabeledContent("Live tool feed", value: integration.state != .running ? "Nova is not running"
+                    : integration.liveToolFeed ? "On — from Claude Code hooks" : "Off — reading the transcript")
+                HStack {
+                    Button(integration.isCheckingConnections ? "Checking…" : "Check again") { integration.checkConnections() }
+                        .disabled(integration.isCheckingConnections)
+                    if let at = integration.lastConnectionCheck {
+                        Text("Checked \(at.formatted(date: .omitted, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text("Nova reaches Claude only through the signed-in claude tool, with your own account. Toplet never reads or sends your Claude token for this.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Connections")
+            }
+            .onAppear { if integration.lastConnectionCheck == nil { integration.checkConnections() } }
+
+            Section {
                 Toggle("Hold fn to talk", isOn: Binding(get: { settings.holdFnToTalk }, set: { on in
                     settings.holdFnToTalk = on
                     // Ask macOS only now, because the person turned it on.
@@ -129,6 +153,25 @@ struct NovaSettingsPage: View {
             integration.refreshPersona()
             integration.refreshWake()
         }
+    }
+
+    private var accountText: String {
+        guard let a = integration.claudeAccount else {
+            return integration.isCheckingConnections ? "Checking…" : "Unknown — is Claude Code installed?"
+        }
+        guard a.loggedIn else { return "Not signed in — run claude, then /login" }
+        var parts = ["Signed in"]
+        if let plan = a.planLabel { parts.append(plan) }
+        if let until = a.expiresAt { parts.append("until \(until.formatted(date: .abbreviated, time: .omitted))") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func limitText(_ w: ClaudeCLIUsagePayload.Window?) -> String {
+        guard let w else { return integration.isCheckingConnections ? "Checking…" : "Unavailable" }
+        let used = "\(Int(w.usedPercent.rounded()))% used"
+        guard let at = w.resetsAt else { return used }
+        let sameDay = Calendar.current.isDateInToday(at)
+        return "\(used) · resets \(sameDay ? at.formatted(date: .omitted, time: .shortened) : at.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
     }
 
     private var statusText: String {
