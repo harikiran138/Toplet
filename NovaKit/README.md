@@ -25,9 +25,15 @@ Toplet links it and runs Nova in-process when Settings › Nova › "Run Nova in
 ```bash
 swift run NovaSelfTest                 # Nova's checks
 swift run NovaCLI --probe 4            # what Nova sees right now, read-only (safe while Toplet runs)
-swift run NovaCLI --turn-report        # timing of your recent spoken turns
-swift run NovaCLI --brain "volume 30"  # what the local second brain would do; nothing runs
+swift run NovaCLI --turn-report        # timing of your recent spoken turns (turns.jsonl)
+swift run NovaCLI --metrics            # cost and latency of the Claude runs Nova starts (metrics.jsonl)
 ```
+
+Both reports are read-only and numbers only. Each finished managed run appends one line to
+`~/Library/Application Support/Nova/metrics.jsonl` (0600, last 2,000 runs): model, wall-clock and API
+time, cost, token counts, tool calls, permission refusals and whether it failed. Prompts sent to
+`claude -p` and saved conversation history pass through `SecretRedactor` first, so API keys, tokens,
+passwords, private keys and card numbers are replaced with `[redacted: ...]`.
 
 Toplet's `local/build.sh` builds the app; `local/tests/run.sh` also runs NovaSelfTest.
 

@@ -1,7 +1,9 @@
 import Combine
 import Defaults
 import Foundation
+import NovaClaudeConnector
 import NovaConversation
+import NovaCore
 import NovaHost
 import NovaPermissions
 import NovaSettings
@@ -10,10 +12,9 @@ import os.log
 
 // Glue between NovaKit (Nova's modules, see NovaKit/ and docs/NOVA_IN_TOPLET_PLAN_2026-11-07.md) and Toplet.
 //
-// While `enableBuiltInNova` is off NOTHING of Nova runs inside Toplet: the Nova tab keeps reading the separate
-// Nova.app over its socket (NovaLiveClient), exactly as before. While it is on, Toplet runs Nova itself, unless
-// Nova.app is running: both use the same lock file, so only one Nova ever steers voice. Toplet then keeps showing
-// Nova.app's frames and tries again every 10 seconds, so quitting Nova.app hands Nova over to Toplet by itself.
+// While `enableBuiltInNova` is off NOTHING of Nova runs and the Nova tab is empty (Nova.app and its live socket were
+// retired on 2026-11-14). While it is on, Toplet runs Nova itself. Nova's lock file still guards against a second
+// Nova (an old Nova.app started by hand): Toplet then waits and tries again every 10 seconds.
 
 /// Counts and states only, never words. Read it with:
 /// /usr/bin/log show --last 5m --predicate 'subsystem == "app.toplet.Toplet" AND category == "nova"'
@@ -55,6 +56,10 @@ final class NovaIntegration: ObservableObject {
     private var configured = false
     private var cancellables = Set<AnyCancellable>()
     private var retry: Timer?
+    /// Watches whether the agents layer can feed Nova live tool events (see `connectHooks`).
+    fileprivate var hookWatch: AnyCancellable?
+    /// The agents center whose hook events Nova is subscribed to.
+    fileprivate weak var hookCenter: AgentCenter?
 
     private init() {}
 
@@ -84,15 +89,39 @@ final class NovaIntegration: ObservableObject {
         return ParlarClient(pathOverride: { settings.parlarPath.isEmpty ? nil : settings.parlarPath })
     }()
 
+    /// The sessions parlard knows and whether parlard answered the last check, for the notch's session list. Filled
+    /// by `refreshWake`, which the notch calls every few seconds.
+    @Published private(set) var sessions: [VoiceSession] = []
+    @Published private(set) var daemonAnswering = false
+
+    /// The client that talks to parlard: Nova's own while it runs inside Toplet, else the read-only one.
+    private var voiceClient: ParlarClient { state == .running ? host.parlar : wakeReader }
+
+    /// Gives voice focus to a session, so your voice goes to it.
+    func focusSession(_ id: String) {
+        NovaIntegrationLog.note("focus session")
+        Task { @MainActor in
+            await voiceClient.focus(id)
+            refreshWake()
+        }
+    }
+
     func refreshWake() {
         if state == .running {
             setWake(host.parlar.wakeGate, phrase: host.model.wakePhrase)
+            setSessions(host.parlar.sessions, answering: host.parlar.phase != .unavailable)
             return
         }
         Task { @MainActor in
             let answered = await wakeReader.refreshState()
             setWake(answered ? wakeReader.wakeGate : nil, phrase: wakeReader.wakePhrase)
+            setSessions(answered ? wakeReader.sessions : [], answering: answered)
         }
+    }
+
+    private func setSessions(_ list: [VoiceSession], answering: Bool) {
+        if sessions != list { sessions = list }
+        if daemonAnswering != answering { daemonAnswering = answering }
     }
 
     /// On: listen only after the wake phrase. Off: always listening. Through Nova's own helper while Nova runs inside
@@ -140,6 +169,7 @@ final class NovaIntegration: ObservableObject {
         retry?.invalidate()
         retry = nil
         guard state == .running else { state = .off; return }
+        disconnectHooks()
         NovaLiveClient.shared.detachBuiltIn()
         host.stop()
         state = .off
@@ -166,10 +196,74 @@ final class NovaIntegration: ObservableObject {
             retry = nil
             state = .running
             NovaLiveClient.shared.attachBuiltIn(host)
+            connectHooks()
             NovaIntegrationLog.note("start")
         case .lockedByAnotherNova:
             if state != .waitingForNovaApp { NovaIntegrationLog.note("waiting: Nova.app holds the lock") }
             state = .waitingForNovaApp
+        }
+    }
+}
+
+// MARK: - One source for tool activity (plan step 6)
+
+extension NovaIntegration {
+    /// While the agents layer runs with Toplet's Claude hooks installed, Nova's tool list follows the live hook stream
+    /// for the session Nova follows (no 1 s transcript poll for tools, failures show the moment they happen). The
+    /// transcript still supplies the plan, skills, title and milestones. Without hooks, Nova reads tools from the
+    /// transcript exactly as before. Hook and transcript use the same tool_use id, so switching mid-tool is safe.
+    fileprivate func connectHooks() {
+        // Toplet's agents run on AgentsRuntime's center, which is replaced when its settings change: follow the
+        // current one (switchToLatest), never AgentCenter.shared.
+        hookWatch = AgentsRuntime.shared.$center
+            .map { center in
+                center.$isRunning.combineLatest(center.$hooksState).map { (center, $0, $1) }
+            }
+            .switchToLatest()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] center, running, hooks in
+                MainActor.assumeIsolated {
+                    guard let self, self.state == .running else { return }
+                    var claudeHooks = false
+                    if case .installed(let claude, _) = hooks { claudeHooks = claude }
+                    // A partial install (an event this Claude version doesn't offer, such as TeammateIdle, left out)
+                    // still sends tool starts and ends, which is all Nova needs.
+                    if !claudeHooks, running {
+                        switch HookInstaller().detailedState().claude {
+                        case .installed, .partial: claudeHooks = true
+                        default: break
+                        }
+                    }
+                    let on = running && claudeHooks
+                    NovaIntegrationLog.note("hook feed check: agents \(running ? "running" : "stopped"), claude hooks \(claudeHooks ? "installed" : "missing")")
+                    if self.hookCenter !== center { self.hookCenter?.onHookEvent = nil }
+                    self.hookCenter = center
+                    center.onHookEvent = on ? { [weak self] ev in self?.forwardHook(ev) } : nil
+                    guard on != self.host.activity.toolsFromHooks else { return }
+                    self.host.activity.toolsFromHooks = on
+                    NovaIntegrationLog.note("tools from \(on ? "hooks" : "transcript")")
+                }
+            }
+    }
+
+    fileprivate func disconnectHooks() {
+        hookWatch = nil
+        hookCenter?.onHookEvent = nil
+        hookCenter = nil
+        host.activity.toolsFromHooks = false
+    }
+
+    private func forwardHook(_ ev: AgentEvent) {
+        guard ev.kind == .claudeCode, ev.agentID == nil, ev.sessionID == host.activity.sessionID else { return }
+        switch ev.payload {
+        case .toolStart(let info):
+            guard let id = info.toolUseID else { return }
+            host.activity.applyHook(.toolUse(id: id, name: info.name, summary: info.summary))
+        case .toolEnd(let info, let failed):
+            guard let id = info.toolUseID else { return }
+            host.activity.applyHook(.toolResult(id: id, isError: failed))
+        default:
+            break
         }
     }
 }

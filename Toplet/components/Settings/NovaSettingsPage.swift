@@ -21,7 +21,7 @@ struct NovaSettingsPage: View {
                 Defaults.Toggle(key: .enableBuiltInNova) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Run Nova inside Toplet")
-                        Text("Toplet runs Nova itself, so Nova.app is not needed. While Nova.app is open, it keeps running Nova and Toplet takes over once you quit it.")
+                        Text("Toplet runs Nova itself; Nova.app is no longer needed. If an old Nova.app is opened, Toplet takes over once you quit it.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -133,8 +133,8 @@ struct NovaSettingsPage: View {
 
     private var statusText: String {
         switch integration.state {
-        case .off: return builtIn ? "Starting…" : "Off — the Nova tab shows Nova.app"
-        case .waitingForNovaApp: return "Waiting — Nova.app is running Nova"
+        case .off: return builtIn ? "Starting…" : "Off"
+        case .waitingForNovaApp: return "Waiting — another Nova (Nova.app) holds the lock"
         case .running: return "Running inside Toplet"
         }
     }

@@ -543,16 +543,23 @@ public final class CompanionModel: ObservableObject {
         wireTimers()
         let apps = Array(mac.installedApps().keys)
         toolPhrases = ToolPhrase.sentences(apps: apps)
-        await parlar.setLocalSentences((Array(toolPhrases.keys) + Array(Self.modePhrases.keys)).sorted(), file: localSentencesFile)
+        // Exact Mac commands (open Safari, volume 30) run without any model. Offline mode and the gate need the
+        // local brain, which Nova no longer runs by default (no Ollama): without it every turn goes to Claude.
+        let modes = brain == nil ? [] : Array(Self.modePhrases.keys)
+        await parlar.setLocalSentences((Array(toolPhrases.keys) + modes).sorted(), file: localSentencesFile)
+        guard let brain else {
+            await parlar.setGate(ms: 0)
+            return
+        }
         watchNetwork()
         // the gate: parlar asks about short turns first; a warm router answers them in time
-        let brain = ensureBrain()
         await brain.setApps(apps)
         // with the brain down, holding every short turn would only delay Claude: gate off until it's back
         await parlar.setGate(ms: await brain.warm() ? Self.gateHoldMs : 0)
     }
 
-    /// The local second brain (Ollama), made on first use; the self-tests set a fake one.
+    /// The local second brain. Off (nil) since 2026-11-14: Nova no longer needs Ollama or any local model, and
+    /// Claude answers every turn. Exact Mac commands still run. The self-tests set a fake one to keep the code tested.
     var brain: SecondBrain?
 
     /// A turn no Claude session took: the second brain picks a safe Mac tool, or says it can't.
@@ -566,14 +573,19 @@ public final class CompanionModel: ObservableObject {
             return
         }
         pendingApproval = nil // a question answers only the very next turn
-        let decision = await ensureBrain().decide(text)
+        guard let brain else {
+            // No local brain: a turn no Claude session took is only reported, never guessed at.
+            show(toast: "No Claude session took that. Focus a session and say it again.", for: 5)
+            return
+        }
+        let decision = await brain.decide(text)
         if claudeIsThere, decision.call.map({ NovaTools.tier(of: $0.tool) == .critical }) ?? true {
             _ = await parlar.send(text: text)
             return
         }
         guard let call = decision.call else {
             // Claude can't answer and no Mac tool fits: the local model answers questions (code is shown, not run)
-            if fallback.reason != nil, decision.step == .router, let answer = await ensureBrain().answer(text) {
+            if fallback.reason != nil, decision.step == .router, let answer = await brain.answer(text) {
                 show(toast: answer, for: 20)
                 await parlar.speak(SecondBrain.spoken(answer))
                 return
@@ -714,12 +726,15 @@ public final class CompanionModel: ObservableObject {
             }
             pendingApproval = nil // a new request instead of an answer cancels the question
         }
+        guard let brain else { // no local brain: every turn is Claude's
+            await parlar.verdict(id, take: false)
+            return
+        }
         if fallback.reason != nil { // Claude can't answer: Nova takes every short turn and says what it can't do
             await parlar.verdict(id, take: true)
             await answerWithBrain(text)
             return
         }
-        let brain = ensureBrain()
         let start = Date()
         let sure = await brain.claims(text)
         let inTime = Date().timeIntervalSince(start) * 1000 < Double(Self.gateHoldMs) * 0.8
@@ -727,19 +742,12 @@ public final class CompanionModel: ObservableObject {
         if sure && inTime { await answerWithBrain(text, claudeIsThere: true) }
     }
 
-    private func ensureBrain() -> SecondBrain {
-        if let brain { return brain }
-        let made = SecondBrain(models: OllamaModels(), apps: Array(mac.installedApps().keys))
-        brain = made
-        return made
-    }
-
     /// A turn parlar gave to Nova instead of Claude: run the tool and say what happened. Only safe
     /// tools have sentences; anything else is refused here too, since voice has no approval step yet.
     func runLocal(_ text: String) async {
         guard !isReadOnly else { return }
         pendingApproval = nil // any other command cancels a waiting question
-        if let on = Self.modePhrases[ToolPhrase.key(text)] {
+        if brain != nil, let on = Self.modePhrases[ToolPhrase.key(text)] {
             updateFallback { $0.manual = on }
             return
         }

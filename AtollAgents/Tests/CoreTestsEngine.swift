@@ -166,6 +166,21 @@ func runEngineTests() async {
         eng.stop()
     }
 
+    section("AgentEngine: onIngest passes live hook events on (Nova follows tools with it)")
+    do {
+        let dir = makeTmp("tap")
+        let eng = AgentEngine(config: engineConfig(socket: dir + "/run/agent.sock"))
+        let seen = Atomic([String]())
+        eng.onIngest = { ev in seen.mutate { $0.append(ev.sessionID) } }
+        eng.ingest(AgentEvent(kind: .claudeCode, sessionID: "before", payload: .meta, provenance: .hook))
+        eng.start()
+        eng.ingest(AgentEvent(kind: .claudeCode, sessionID: "live", payload: .toolStart(ToolInfo(name: "Bash", summary: "ls")), provenance: .hook))
+        eng.ingest(AgentEvent(kind: .claudeCode, sessionID: "scan", payload: .meta, provenance: .transcript))
+        await sleepMs(50)
+        eq(seen.get(), ["live"], "only hook events of a running engine reach onIngest (not discovery, not before start)")
+        eng.stop()
+    }
+
     section("AgentEngine: expiry with an injected clock")
     do {
         let dir = makeTmp("ex")

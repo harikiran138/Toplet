@@ -35,6 +35,11 @@ public final class ActivityMonitor: ObservableObject {
     @Published public private(set) var milestones: [Milestone] = []
     /// Live transcript moments for the turn tracer: prompts, voice deliveries, say calls, turn ends.
     public let timeline = PassthroughSubject<TranscriptEvent, Never>()
+
+    /// When true, tool starts and ends come live from Claude Code's hooks (the host's agents layer, via `applyHook`)
+    /// and the transcript keeps supplying only the plan, skills, title, replies and milestones. When false (no hooks,
+    /// or the host has no agents layer) the transcript supplies everything, as before.
+    public var toolsFromHooks = false
     /// Shadow-mode permission decisions (see `PermissionShadow`): counted here, and appended to
     /// `shadowLogURL` when it is set (the real app only), mode 0600, no command text.
     @Published public private(set) var shadowCounts: [VoicePermission.Decision: Int] = [:]
@@ -125,21 +130,48 @@ public final class ActivityMonitor: ObservableObject {
             if let c, c != cwd { cwd = c }
             if let b, b != branch { branch = b }
         case let .toolUse(id, name, summary):
-            tools.append(ToolActivity(id: id, name: name, summary: summary, status: .running, at: Date()))
-            if tools.count > Self.toolLimit { tools.removeFirst(tools.count - Self.toolLimit) }
+            if !toolsFromHooks { startTool(id: id, name: name, summary: summary) }
             if name == "Skill" {
                 skills.append(SkillUse(id: id, name: summary, isDone: false))
                 if skills.count > Self.skillLimit { skills.removeFirst(skills.count - Self.skillLimit) }
             }
         case let .toolResult(id, isError):
-            if let i = tools.lastIndex(where: { $0.id == id }) { tools[i].status = isError ? .failed : .ok }
+            if !toolsFromHooks { endTool(id: id, isError: isError) }
             if let i = skills.lastIndex(where: { $0.id == id }) { skills[i].isDone = true }
-            if isError { errorCount += 1 }
         case let .plan(update):
             plan = update.applied(to: plan)
         case let .assistantText(text):
             lastReply = String(text.prefix(400))
         }
+    }
+
+    /// A tool start or end from Claude Code's hooks for the followed session (only `.toolUse` and `.toolResult`
+    /// matter). Ignored unless `toolsFromHooks` is on, so the two sources never both count one tool.
+    public func applyHook(_ event: TranscriptEvent) {
+        guard toolsFromHooks, sessionID != nil else { return }
+        switch event {
+        case let .toolUse(id, name, summary):
+            guard !tools.contains(where: { $0.id == id }) else { return }
+            startTool(id: id, name: name, summary: summary)
+        case let .toolResult(id, isError):
+            endTool(id: id, isError: isError)
+        default:
+            break
+        }
+    }
+
+    private func startTool(id: String, name: String, summary: String) {
+        tools.append(ToolActivity(id: id, name: name, summary: summary, status: .running, at: Date()))
+        if tools.count > Self.toolLimit { tools.removeFirst(tools.count - Self.toolLimit) }
+    }
+
+    private func endTool(id: String, isError: Bool) {
+        if let i = tools.lastIndex(where: { $0.id == id }) {
+            guard tools[i].status == .running else { return } // already ended: never count one tool twice
+            tools[i].status = isError ? .failed : .ok
+        }
+        // A tool that scrolled out of the list still counts, as it always did.
+        if isError { errorCount += 1 }
     }
 
     private func recordShadow(_ r: PermissionShadow.Record) {

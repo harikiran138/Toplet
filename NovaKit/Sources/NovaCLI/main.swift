@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import NovaActivityMonitor
-import NovaBrain
 import NovaClaudeConnector
 import NovaCompanionUI
 import NovaConversation
@@ -14,13 +13,13 @@ import NovaTools
 import NovaVoice
 import SwiftUI
 
-// NovaCLI: the command-line checks Nova.app used to carry (`--probe`, `--turn-report`, `--brain`, ...), moved here
+// NovaCLI: the command-line checks Nova.app used to carry (`--probe`, `--turn-report`, ...), moved here
 // so they keep working now that Nova runs only inside Toplet. Every mode is read-only: it watches the live system
 // but never takes nova.lock, never writes Nova's files and never steers voice focus, so it is safe while Toplet runs.
 //
 //   swift run NovaCLI --probe [seconds]
 //   swift run NovaCLI --turn-report
-//   swift run NovaCLI --brain "turn it down to twenty percent"
+//   swift run NovaCLI --metrics                 (cost and latency of Nova's managed Claude runs)
 //   swift run NovaCLI --publish-rate [seconds]
 //   swift run NovaCLI --snapshot out.png [--expanded] [seconds]
 //   swift run NovaCLI --managed-probe <folder> <prompt> [model]   (runs a real `claude -p` session)
@@ -51,6 +50,7 @@ final class ReadOnlyRuntime {
                                sessions: sessions, emotion: emotion, settings: settings, permissions: permissions,
                                git: git, managed: managed, engine: engine, turns: turns, memory: memory,
                                events: UtteranceLog(storeURL: nil))
+        managed.metrics = nil // read-only: no metrics line either
     }
 
     func start() {
@@ -139,6 +139,7 @@ enum Modes {
 
     static func managedProbe(folder: String, prompt: String, model: String) {
         let session = ManagedSession()
+        session.metrics = nil // a probe run is not one of yours
         session.model = model
         session.use(folder: URL(fileURLWithPath: folder))
         var watch: AnyCancellable?
@@ -170,6 +171,19 @@ enum Modes {
         print(line("  of which tool calls", s.tools))
         print(line("  of which Claude thinking", s.model))
         print(line("first audio (released → you hear Claude)", s.firstAudio))
+        exit(0)
+    }
+
+    /// Cost and latency of managed runs, from metrics.jsonl (read-only).
+    static func metricsReport() {
+        let records = RunMetrics.load(RunMetrics.defaultStoreURL)
+        let s = RunMetricsSummary.of(records)
+        print("managed runs recorded: \(records.count) (\(RunMetrics.defaultStoreURL.path))")
+        guard s.runs > 0 else { exit(0) }
+        print("duration (wall clock): median \(s.medianMs ?? 0) ms, p90 \(s.p90Ms ?? 0) ms" + (s.medianApiMs.map { "; API median \($0) ms" } ?? ""))
+        print(String(format: "cost: $%.4f total, $%.4f per run", s.totalCostUSD, s.totalCostUSD / Double(s.runs)))
+        print(String(format: "errors: %d of %d (%.1f%%); tool calls: %d; permission refusals: %d", s.errors, s.runs, s.errorRate * 100, s.toolCalls, s.permissionDenials))
+        for d in s.perDay.suffix(14) { print(String(format: "  %@  %3d runs  $%.4f", d.day as NSString, d.runs, d.costUSD)) }
         exit(0)
     }
 
@@ -224,20 +238,8 @@ if args.contains("--build-info") {
 } else if let i = args.firstIndex(of: "--publish-rate") {
     MainActor.assumeIsolated { Modes.publishRate(seconds: number(after: i, default: 10)) }
     app.run()
-} else if let i = args.firstIndex(of: "--brain"), args.count > i + 1 {
-    let text = args[i + 1]
-    Task {
-        let brain = SecondBrain(models: OllamaModels(), apps: Array(LiveMac().installedApps().keys))
-        await brain.warm()
-        let takes = await brain.claims(text)
-        let start = Date()
-        let d = await brain.decide(text)
-        let ms = Int(Date().timeIntervalSince(start) * 1000)
-        let call = d.call.map { "\($0.tool) \($0.args.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))" } ?? "-"
-        print("gate=\(takes ? "take" : "pass") step=\(d.step.rawValue) call=\(call) ms=\(ms) say=\(d.say)")
-        exit(0)
-    }
-    RunLoop.main.run()
+} else if args.contains("--metrics") {
+    MainActor.assumeIsolated { Modes.metricsReport() }
 } else if args.contains("--turn-report") {
     MainActor.assumeIsolated { Modes.turnReport() }
 } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
@@ -245,6 +247,6 @@ if args.contains("--build-info") {
     MainActor.assumeIsolated { Modes.snapshot(path: args[i + 1], expanded: args.contains("--expanded"), seconds: seconds) }
     app.run()
 } else {
-    print("usage: NovaCLI --probe [s] | --turn-report | --brain \"text\" | --publish-rate [s] | --snapshot out.png [--expanded] [s] | --managed-probe <folder> <prompt> [model] | --build-info")
+    print("usage: NovaCLI --probe [s] | --turn-report | --metrics | --publish-rate [s] | --snapshot out.png [--expanded] [s] | --managed-probe <folder> <prompt> [model] | --build-info")
     exit(64)
 }

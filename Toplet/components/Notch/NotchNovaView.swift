@@ -1,8 +1,9 @@
 import AppKit
+import NovaCore
 import SwiftUI
 
 /// The Nova tab, which is where Nova is shown: its caption, Claude's reply or what Claude is doing, its face, voice meter
-/// and controls, in Nova's teal glass look. The frames come from the Nova app (see `NovaLiveClient`); when Nova is not
+/// and controls, in Nova's teal glass look. The frames come from the Nova running inside Toplet (see `NovaLiveClient`); when Nova is not
 /// running the tab says so instead of showing stale words.
 struct NotchNovaView: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
@@ -59,6 +60,7 @@ struct NotchNovaView: View {
                     NovaMeterView(levels: frame.levels, accent: accent)
                         .frame(height: 16)
                     NovaVoiceModeRow(accent: accent)
+                    NovaSessionsMenu(accent: accent)
                 }
             }
             controls(frame, accent: accent)
@@ -99,7 +101,7 @@ struct NotchNovaView: View {
             }
             .disabled(!isTalking)
             .opacity(isTalking ? 1 : 0.4)
-            // Opens Nova's details: from Nova.app, or under the notch when Nova runs inside Toplet (also ⌃⌥Space).
+            // Opens Nova's details under the notch (also ⌃⌥Space).
             NovaControlButton(label: "Show details", icon: "arrow.up.right.square", accent: accent) {
                 nova.send(.details)
             }
@@ -117,6 +119,7 @@ struct NotchNovaView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color(red: 0.25, green: 0.90, blue: 0.90))
             }
+            NovaSessionsMenu(accent: Color(red: 0.25, green: 0.90, blue: 0.90))
         }
     }
 
@@ -321,6 +324,58 @@ struct NovaVoiceModeRow: View {
     private func refreshAll() {
         integration.refreshPersona()
         integration.refreshWake()
+    }
+}
+
+/// One line that says whether voice is connected and which session hears you; click it to pick another session.
+/// Re-read every few seconds, so a focus change made elsewhere shows here too.
+struct NovaSessionsMenu: View {
+    @ObservedObject private var integration = NovaIntegration.shared
+    let accent: Color
+    private let refresh = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
+
+    private func name(_ s: VoiceSession) -> String {
+        let folder = URL(fileURLWithPath: s.cwd).lastPathComponent
+        let tag = s.session.map { String($0.prefix(4)) } ?? ""
+        return tag.isEmpty ? folder : "\(folder) · \(tag)"
+    }
+
+    private var label: String {
+        guard integration.daemonAnswering else { return "Voice not connected" }
+        if let focused = integration.sessions.first(where: \.focused) { return "Voice → \(name(focused))" }
+        return integration.sessions.isEmpty ? "Voice connected, no sessions" : "Voice connected, pick a session"
+    }
+
+    var body: some View {
+        Menu {
+            if integration.sessions.isEmpty {
+                Text("No sessions")
+            }
+            ForEach(integration.sessions) { s in
+                Button {
+                    if let id = s.session { integration.focusSession(id) }
+                } label: {
+                    Text(s.focused ? "✓ \(name(s))" : name(s))
+                }
+                .disabled(s.session == nil)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(integration.daemonAnswering ? accent : Color.orange)
+                    .frame(width: 6, height: 6)
+                Text(label)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(1)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .help("Choose which Claude session hears your voice")
+        .onAppear { integration.refreshWake() }
+        .onReceive(refresh) { _ in integration.refreshWake() }
     }
 }
 

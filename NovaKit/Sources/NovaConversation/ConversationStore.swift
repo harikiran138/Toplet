@@ -48,7 +48,8 @@ public final class ConversationStore: ObservableObject {
     private func scheduleSave() {
         guard let storeURL else { return }
         saveWork?.cancel()
-        let snapshot = lines
+        // keys, tokens and passwords never reach the disk; only the words of each line are touched
+        let snapshot = lines.map { Line(id: $0.id, speaker: $0.speaker, text: SecretRedactor.clean($0.text), session: $0.session, at: $0.at) }
         let work = DispatchWorkItem {
             let fm = FileManager.default
             try? fm.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

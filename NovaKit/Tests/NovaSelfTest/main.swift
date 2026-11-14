@@ -138,6 +138,30 @@ struct TranscriptTests {
         check(monitor.currentStep?.content == "y")
         check(monitor.progress == 0.5)
     }
+
+    /// With hooks on, tools come only from the hook feed: the transcript's copy of the same call never counts twice,
+    /// skills and the plan still come from the transcript, and hook events are ignored while hooks are off.
+    @MainActor func activityTakesToolsFromHooks() {
+        let monitor = ActivityMonitor(locate: { _ in nil })
+        monitor.applyHook(.toolUse(id: "h0", name: "Bash", summary: "off"))
+        check(monitor.tools.isEmpty) // hooks off: ignored
+        monitor.toolsFromHooks = true
+        monitor.applyHook(.toolUse(id: "h0", name: "Bash", summary: "no session"))
+        check(monitor.tools.isEmpty) // nothing followed yet: ignored
+        monitor.track(session: "s1")
+        monitor.stop()
+        monitor.applyHook(.toolUse(id: "t1", name: "Bash", summary: "swift build"))
+        monitor.applyHook(.toolUse(id: "t1", name: "Bash", summary: "swift build")) // a repeated start is one tool
+        check(monitor.tools.count == 1 && monitor.tools[0].status == .running)
+        monitor.apply(.toolUse(id: "t1", name: "Bash", summary: "swift build")) // the transcript's copy
+        monitor.apply(.toolResult(id: "t1", isError: true))
+        check(monitor.tools.count == 1 && monitor.tools[0].status == .running && monitor.errorCount == 0)
+        monitor.applyHook(.toolResult(id: "t1", isError: true))
+        monitor.applyHook(.toolResult(id: "t1", isError: true)) // ended once, counted once
+        check(monitor.tools[0].status == .failed && monitor.errorCount == 1)
+        monitor.apply(.toolUse(id: "k1", name: "Skill", summary: "tdd"))
+        check(monitor.skills.map(\.name) == ["tdd"] && monitor.tools.count == 1)
+    }
 }
 
 struct LocatorTests {
@@ -1172,6 +1196,7 @@ current = "TranscriptTests.planUpdatesMoveTheList"; TranscriptTests().planUpdate
 current = "TranscriptTests.refusesSessionIdsThatAreNotIds"; TranscriptTests().refusesSessionIdsThatAreNotIds()
 current = "TranscriptTests.tailerReadsOnlyNewCompleteLines"; do { try TranscriptTests().tailerReadsOnlyNewCompleteLines() } catch { failures.append("TranscriptTests.tailerReadsOnlyNewCompleteLines threw \(error)") }
 current = "TranscriptTests.activityFollowsATranscript"; TranscriptTests().activityFollowsATranscript()
+current = "TranscriptTests.activityTakesToolsFromHooks"; TranscriptTests().activityTakesToolsFromHooks()
 current = "LocatorTests.mapsTheNodeLauncherToTheNativeBinary"; do { try LocatorTests().mapsTheNodeLauncherToTheNativeBinary() } catch { failures.append("LocatorTests.mapsTheNodeLauncherToTheNativeBinary threw \(error)") }
 current = "CompanionTests.promptFollowsTheVoicePhase"; CompanionTests().promptFollowsTheVoicePhase()
 current = "CompanionTests.dotMatrixLightsFromTheMiddleRowOut"; CompanionTests().dotMatrixLightsFromTheMiddleRowOut()
@@ -1186,6 +1211,15 @@ current = "DropRecoveryTests.neverSilentlyDiscarded"; DropRecoveryTests().neverS
 current = "DropRecoveryTests.resendNeedsParlardsOwnDropLine"; DropRecoveryTests().resendNeedsParlardsOwnDropLine()
 current = "AutoRuleTests.keepAliveRestartsOnlyAnUnattendedStop"; AutoRuleTests().keepAliveRestartsOnlyAnUnattendedStop()
 current = "AutoRuleTests.newSettingsHaveSafeDefaultsAndPersist"; AutoRuleTests().newSettingsHaveSafeDefaultsAndPersist()
+current = "BoundaryAndMetricsTests.redactsEverySecretKind"; BoundaryAndMetricsTests().redactsEverySecretKind()
+current = "BoundaryAndMetricsTests.leavesOrdinaryTextAlone"; BoundaryAndMetricsTests().leavesOrdinaryTextAlone()
+current = "BoundaryAndMetricsTests.managedPromptIsRedactedBeforeSending"; BoundaryAndMetricsTests().managedPromptIsRedactedBeforeSending()
+current = "BoundaryAndMetricsTests.savedConversationIsRedacted"; BoundaryAndMetricsTests().savedConversationIsRedacted()
+current = "BoundaryAndMetricsTests.linkGuardRefusesMetadataAddresses"; BoundaryAndMetricsTests().linkGuardRefusesMetadataAddresses()
+current = "BoundaryAndMetricsTests.resultLineStatsAreParsed"; BoundaryAndMetricsTests().resultLineStatsAreParsed()
+current = "BoundaryAndMetricsTests.finishedRunAppendsOneNumbersOnlyLine"; BoundaryAndMetricsTests().finishedRunAppendsOneNumbersOnlyLine()
+current = "BoundaryAndMetricsTests.metricsFileStaysBounded"; BoundaryAndMetricsTests().metricsFileStaysBounded()
+current = "BoundaryAndMetricsTests.summaryCountsCostAndSpread"; BoundaryAndMetricsTests().summaryCountsCostAndSpread()
 }
 
 Task { @MainActor in

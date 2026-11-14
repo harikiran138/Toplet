@@ -49,6 +49,9 @@ final class AgentEngine {
     /// Delivered on `queue`. The receiver must hop to its own isolation domain.
     var onSnapshot: (([AgentSession], [PendingApproval]) -> Void)?
     var onServerError: ((String?) -> Void)?
+    /// Every live hook event after it is reduced, on the engine queue. Lets another feature (Nova) follow tool
+    /// starts and ends as they happen instead of polling a transcript.
+    var onIngest: ((AgentEvent) -> Void)?
 
     private var state = ReducerState()
     private var pendingList: [PendingApproval] = []
@@ -172,6 +175,7 @@ final class AgentEngine {
             cancelStalePending(for: ev)
             SessionReducer.apply(ev, to: &state, now: config.clock())
             markDirty()
+            if ev.provenance == .hook { onIngest?(ev) }
         }
     }
 

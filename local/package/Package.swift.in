@@ -59,6 +59,8 @@ let package = Package(
                 .product(name: "NovaPermissions", package: "NovaKit"),
                 .product(name: "NovaConversation", package: "NovaKit"),
                 .product(name: "NovaVoice", package: "NovaKit"),
+                .product(name: "NovaCore", package: "NovaKit"),
+                .product(name: "NovaClaudeConnector", package: "NovaKit"),
             ],
             path: "Sources/Atoll",
             swiftSettings: [

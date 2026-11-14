@@ -108,6 +108,18 @@ public final class ManagedSession: ObservableObject {
     private var buffer = Data()
     private var heardSinceStart = false
 
+    /// Where each finished run's timings and cost are appended (never any words); nil records nothing.
+    public var metrics: RunMetrics? = RunMetrics(storeURL: RunMetrics.defaultStoreURL)
+    /// What the current run has seen so far, for its metrics line.
+    struct RunTally {
+        var startedAt: Date
+        var model = ""
+        var toolCalls = 0
+        var cost: Double = 0
+        var stats: ResultStats?
+    }
+    var tally: RunTally?
+
     public init() {
         claudeBinary = ClaudeLocator.locate()
     }
@@ -245,6 +257,7 @@ public final class ManagedSession: ObservableObject {
         }
         process = nil
         isRunning = false
+        tally = nil // a run you stopped has no result line; it is not recorded
     }
 
     /// Counts runs, so a late report from a stopped process cannot touch the run that replaced it.
@@ -268,12 +281,11 @@ public final class ManagedSession: ObservableObject {
                 onFolderConfigChanged()
             }
         }
-        var args = ["-p", prompt, "--output-format", "stream-json", "--verbose"]
-        // No settings files and no MCP servers unless you agreed to the folder's own.
-        args += trustFolderConfig ? ["--setting-sources", "project,local"] : ["--setting-sources", "", "--strict-mcp-config"]
-        if !model.isEmpty { args += ["--model", model] }
-        if let sessionID { args += ["--resume", sessionID] }
-        if !allowed.isEmpty { args += ["--allowedTools"] + allowed }
+        let built = Self.arguments(prompt: prompt, trustFolder: trustFolderConfig, model: model, sessionID: sessionID, allowed: allowed)
+        if built.redactions > 0 {
+            note("Nova hid \(built.redactions) secret\(built.redactions == 1 ? "" : "s") (keys, tokens or passwords) before sending this to Claude.")
+        }
+        let args = built.args
 
         let p = Process()
         p.executableURL = claude
@@ -302,6 +314,7 @@ public final class ManagedSession: ObservableObject {
             process = p
             isRunning = true
             heardSinceStart = false
+            tally = RunTally(startedAt: Date())
             // One reader, in order, to the end of the pipe. The old handler pair could drop the
             // last line, and the last line is the `result` that carries the permission requests.
             let events = PipeStream.events(of: p, pipe: out)
@@ -324,9 +337,27 @@ public final class ManagedSession: ObservableObject {
         }
     }
 
-    private func finished(status: Int32, stderr: String = "") {
+    /// The `claude` arguments for one turn. The prompt goes through `SecretRedactor` first, so a key or
+    /// password you said or pasted never leaves this Mac; `--allowedTools` rules stay exact.
+    nonisolated static func arguments(prompt: String, trustFolder: Bool, model: String, sessionID: String?, allowed: [String]) -> (args: [String], redactions: Int) {
+        let safe = SecretRedactor.redact(prompt)
+        var args = ["-p", safe.text, "--output-format", "stream-json", "--verbose"]
+        // No settings files and no MCP servers unless you agreed to the folder's own.
+        args += trustFolder ? ["--setting-sources", "project,local"] : ["--setting-sources", "", "--strict-mcp-config"]
+        if !model.isEmpty { args += ["--model", model] }
+        if let sessionID { args += ["--resume", sessionID] }
+        if !allowed.isEmpty { args += ["--allowedTools"] + allowed }
+        return (args, safe.count)
+    }
+
+    func finished(status: Int32, stderr: String = "", at now: Date = Date()) {
         isRunning = false
         process = nil
+        if let t = tally {
+            tally = nil
+            metrics?.append(RunRecord.of(startedAt: t.startedAt, endedAt: now, model: t.model.isEmpty ? model : t.model,
+                                         cost: t.cost, stats: t.stats, toolCalls: t.toolCalls, denials: pending.count, exitStatus: status))
+        }
         if status != 0 && status != 15 {
             error("Claude Code stopped with exit code \(status)." + (stderr.isEmpty ? "" : " " + stderr))
         }
@@ -348,13 +379,19 @@ public final class ManagedSession: ObservableObject {
     func apply(_ event: StreamParser.Event) {
         switch event {
         case let .started(id, model):
+            tally?.model = model
             sessionID = id
             onSessionStarted(id)
             if lines.count <= 2 { note("Claude \(model) is working in \(folder?.path.folderName ?? "the folder").") }
         case let .text(text): append(.claude, text)
-        case let .tool(name, detail): append(.tool, "\(name) \(detail)")
+        case let .tool(name, detail):
+            tally?.toolCalls += 1
+            append(.tool, "\(name) \(detail)")
         case let .toolFailed(text): append(.toolFailed, text)
+        case let .stats(stats):
+            tally?.stats = stats
         case let .finished(cost, denials):
+            tally?.cost += cost
             totalCost += cost
             pending = denials
             if !denials.isEmpty { note("Claude needs your permission for \(denials.count) call\(denials.count == 1 ? "" : "s").") }
@@ -378,6 +415,8 @@ public enum StreamParser {
         case tool(name: String, detail: String)
         case toolFailed(String)
         case finished(cost: Double, denials: [ManagedSession.Denial])
+        /// Timings and token counts from the same `result` line, just before `finished`.
+        case stats(ResultStats)
     }
 
     public static func parse(line: String, folder: URL? = nil) -> [Event] {
@@ -413,7 +452,7 @@ public enum StreamParser {
                 let r = rule(tool: tool, input: input, folder: folder)
                 return ManagedSession.Denial(id: id, tool: tool, detail: describe(tool: tool, input: input), rule: r?.rule, isWholeTool: r?.isWholeTool ?? false, scopeNote: r?.scopeNote)
             }
-            return [.finished(cost: o["total_cost_usd"] as? Double ?? 0, denials: denials)]
+            return [.stats(ResultStats.from(o)), .finished(cost: o["total_cost_usd"] as? Double ?? 0, denials: denials)]
         default:
             return []
         }

@@ -72,6 +72,8 @@ public final class AgentCenter: ObservableObject {
     @Published public internal(set) var hooksState: HooksState = .notInstalled
     @Published public internal(set) var unseenCompletionCount = 0           // sessions that finished since the user last looked
     @Published public internal(set) var lastNotice: String?                 // short transient message for the UI (jump failed, task started ...)
+    /// Live hook events, on the main actor, for other features of the host app (Nova follows tool starts and ends).
+    var onHookEvent: ((AgentEvent) -> Void)?
 
     @Published internal var activityNotices: [AgentActivityNotice] = []
     @Published internal var quotaReadings: [AgentQuotaReading] = []
@@ -160,6 +162,12 @@ public final class AgentCenter: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self = self, self.generation == gen else { return }
                 self.serverError = text
+            }
+        }
+        eng.onIngest = { [weak self] ev in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.generation == gen else { return }
+                self.onHookEvent?(ev)
             }
         }
         engine = eng
