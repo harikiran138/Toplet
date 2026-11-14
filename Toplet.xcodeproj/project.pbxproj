@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		63CCABBE34064148AE4BA064 /* NovaHost in Frameworks */ = {isa = PBXBuildFile; productRef = 3A59209609CC90E131D9270F /* NovaHost */; };
+		F3F6EF76F001A13C51D6F22E /* NovaSettings in Frameworks */ = {isa = PBXBuildFile; productRef = CD64D114B4CB9A8F4CD50CEB /* NovaSettings */; };
+		48363515ACBC871ACC699E88 /* NovaPermissions in Frameworks */ = {isa = PBXBuildFile; productRef = 47121ABF9E75BAC8A9C53E34 /* NovaPermissions */; };
+		4B1750F33E2524079779701D /* NovaConversation in Frameworks */ = {isa = PBXBuildFile; productRef = F51B47A3FC14BDA8E62C8976 /* NovaConversation */; };
+		D330F2AEB0BCA45047EB6494 /* NovaVoice in Frameworks */ = {isa = PBXBuildFile; productRef = 991C877E2DC61A2991A73B0C /* NovaVoice */; };
+		F3C3479B1CDB1ACC0AF8382F /* NovaCore in Frameworks */ = {isa = PBXBuildFile; productRef = E6AF5F559A8B6613E5A12A4E /* NovaCore */; };
 		63A78415C5726BE9C806EFAF /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47C39E67B09152F6665ED683 /* Cocoa.framework */; };
 		6B8DE5BE065E4BFE9E531A74 /* MarqueeTextMeasurementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DC2ACF06B40405DB1A8F99E /* MarqueeTextMeasurementTests.swift */; };
 		738C4EBB63E3449B923997D0 /* MenuBarClearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB37667F763422E97DEEB49 /* MenuBarClearanceTests.swift */; };
@@ -197,6 +203,12 @@
 				7E6118162E24071E0050006C /* KeyboardShortcuts in Frameworks */,
 				7E6118152E24071E0050006C /* Sparkle in Frameworks */,
 				7E288D122F1659EF0020C117 /* AtollExtensionKit in Frameworks */,
+				63CCABBE34064148AE4BA064 /* NovaHost in Frameworks */,
+				F3F6EF76F001A13C51D6F22E /* NovaSettings in Frameworks */,
+				48363515ACBC871ACC699E88 /* NovaPermissions in Frameworks */,
+				4B1750F33E2524079779701D /* NovaConversation in Frameworks */,
+				D330F2AEB0BCA45047EB6494 /* NovaVoice in Frameworks */,
+				F3C3479B1CDB1ACC0AF8382F /* NovaCore in Frameworks */,
 				7E6118142E24071E0050006C /* LaunchAtLogin in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -389,6 +401,12 @@
 				7E61181E2E24071E0050006C /* SkyLightWindow */,
 				7E288D112F1659EF0020C117 /* AtollExtensionKit */,
 				7EF19C162F577040005B9929 /* SwiftTerm */,
+				3A59209609CC90E131D9270F /* NovaHost */,
+				CD64D114B4CB9A8F4CD50CEB /* NovaSettings */,
+				47121ABF9E75BAC8A9C53E34 /* NovaPermissions */,
+				F51B47A3FC14BDA8E62C8976 /* NovaConversation */,
+				991C877E2DC61A2991A73B0C /* NovaVoice */,
+				E6AF5F559A8B6613E5A12A4E /* NovaCore */,
 			);
 			productName = Toplet;
 			productReference = F54406E72CD4987A00C7AFD9 /* Atoll.app */;
@@ -437,6 +455,7 @@
 				7E09D5962EB7B497005AF41D /* XCRemoteSwiftPackageReference "open-meteo" */,
 				7E288D102F1659EF0020C117 /* XCRemoteSwiftPackageReference "AtollExtensionKit" */,
 				7EF19C152F577040005B9929 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F54406E82CD4987A00C7AFD9 /* Products */;
@@ -966,6 +985,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = NovaKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		146BC4352D366E9B0047C66A /* XCRemoteSwiftPackageReference "MacroVisionKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -1074,6 +1100,36 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		3A59209609CC90E131D9270F /* NovaHost */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */;
+			productName = NovaHost;
+		};
+		CD64D114B4CB9A8F4CD50CEB /* NovaSettings */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */;
+			productName = NovaSettings;
+		};
+		47121ABF9E75BAC8A9C53E34 /* NovaPermissions */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */;
+			productName = NovaPermissions;
+		};
+		F51B47A3FC14BDA8E62C8976 /* NovaConversation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */;
+			productName = NovaConversation;
+		};
+		991C877E2DC61A2991A73B0C /* NovaVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */;
+			productName = NovaVoice;
+		};
+		E6AF5F559A8B6613E5A12A4E /* NovaCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 27E149602D2DCD441C3E2901 /* XCLocalSwiftPackageReference "NovaKit" */;
+			productName = NovaCore;
+		};
 		146BC4362D366E9B0047C66A /* MacroVisionKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 146BC4352D366E9B0047C66A /* XCRemoteSwiftPackageReference "MacroVisionKit" */;

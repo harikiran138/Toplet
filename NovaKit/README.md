@@ -1,6 +1,6 @@
 # Nova
 
-A native macOS companion for Claude Code voice. Nova sits in the menu bar and shows itself in
+A native macOS companion for Claude Code voice, running inside Toplet. Nova shows itself in
 the Nova tab of Toplet's notch: what you are saying, what Claude says back, a live voice-level
 meter, and one click to start, stop or mute. The details panel, opened from the notch or with
 ⌃⌥Space, has the followed session's plan, tool activity, skills, git changes and the conversation.
@@ -17,21 +17,19 @@ for what moved over and what did not.
   Claude Code plugin enabled. Nova finds parlar by itself, including under nvm.
 - Swift 6 (the Command Line Tools are enough; Xcode is not needed).
 
-## Build and install
+## Build, run and check
+
+NovaKit is Nova's only home (the standalone Nova repo and Nova.app were retired on 2026-11-14).
+Toplet links it and runs Nova in-process when Settings › Nova › "Run Nova inside Toplet" is on.
 
 ```bash
-./scripts/install.sh              # builds, copies to ~/Applications, adds the login service
-./scripts/install.sh --uninstall  # removes the app and the login service (settings stay)
+swift run NovaSelfTest                 # Nova's checks
+swift run NovaCLI --probe 4            # what Nova sees right now, read-only (safe while Toplet runs)
+swift run NovaCLI --turn-report        # timing of your recent spoken turns
+swift run NovaCLI --brain "volume 30"  # what the local second brain would do; nothing runs
 ```
 
-The login service (`~/Library/LaunchAgents/dev.nova.app.plist`) starts Nova at login and reopens
-it if it crashes; Quit Nova leaves it closed until the next login. `./scripts/build-app.sh` alone
-builds `dist/Nova.app` without installing.
-
-To sign with a Developer ID instead, set `NOVA_SIGN_IDENTITY` to a name from
-`security find-identity -v -p codesigning`. With an ad hoc signature, macOS treats each rebuild
-as a new app and asks for folder and Accessibility permission again.
-
+Toplet's `local/build.sh` builds the app; `local/tests/run.sh` also runs NovaSelfTest.
 
 ## Using it
 

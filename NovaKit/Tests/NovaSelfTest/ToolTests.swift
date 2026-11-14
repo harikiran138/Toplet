@@ -470,17 +470,22 @@ struct ToolTests {
     }
 
     @MainActor func calendarAndReminders() async {
-        // Saturday 8 Nov 2026, 5:00 PM local time
+        // "Today" is the real current day at 5:00 PM local time: NSDataDetector reads "6pm" and
+        // "tomorrow" against the system clock, so a fixed calendar date would fail once it passes.
+        // at(8, …) is today, at(9, …) is tomorrow.
         let cal = Calendar.current
-        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 8, hour: 17))!
+        let realToday = cal.startOfDay(for: Date())
+        let at = { (d: Int, h: Int, m: Int) in
+            cal.date(bySettingHour: h, minute: m, second: 0, of: cal.date(byAdding: .day, value: d - 8, to: realToday)!)!
+        }
+        let now = at(8, 17, 0)
         ClockNow.now = { now }
-        let at = { (d: Int, h: Int, m: Int) in cal.date(from: DateComponents(year: 2026, month: 11, day: d, hour: h, minute: m))! }
         check(SpokenDate.find(in: "remind me to call mom at 6pm", now: now) == at(8, 18, 0))
         check(SpokenDate.find(in: "tomorrow at 9am", now: now) == at(9, 9, 0))
         check(SpokenDate.find(in: "at 6", now: now) == at(8, 18, 0)) // "at 6" in the evening is the coming 6, not this morning's
         check(SpokenDate.find(in: "call mom at six", now: now) == at(8, 18, 0) && SpokenDate.find(in: "at 4:30", now: now) == at(9, 4, 30))
         check(SpokenDate.find(in: "tomorrow at nine", now: now) == at(9, 9, 0))
-        let morning = cal.date(from: DateComponents(year: 2026, month: 11, day: 8, hour: 8))!
+        let morning = at(8, 8, 0)
         check(SpokenDate.find(in: "at 6 pm", now: morning) == at(8, 18, 0)) // an explicit pm is the detector's, not the next 6
         check(SpokenDate.find(in: "remind me to buy milk", now: now) == nil) // no time said: none invented
         check(SpokenDate.spoken(at(9, 9, 0), now: now) == "tomorrow at 9:00 AM")
