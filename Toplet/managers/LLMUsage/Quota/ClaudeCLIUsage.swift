@@ -56,13 +56,24 @@ enum ClaudeCLIUsage {
                 p.standardOutput = out
                 p.standardError = FileHandle.nullDevice
                 p.standardInput = FileHandle.nullDevice
+                // Set before run so a fast exit is never missed.
+                let exited = DispatchSemaphore(value: 0)
+                p.terminationHandler = { _ in exited.signal() }
                 do { try p.run() } catch { done.resume(returning: nil); return }
-                let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-                let data = out.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                killer.cancel()
-                guard p.terminationReason == .exit, p.terminationStatus == 0 else { done.resume(returning: nil); return }
+                // Read on its own queue: a child of claude that keeps stdout open would otherwise hold this call
+                // (and every later refresh, which waits for it) long after the time limit.
+                let read = DispatchGroup()
+                var data = Data()
+                read.enter()
+                DispatchQueue.global(qos: .utility).async { data = out.fileHandleForReading.readDataToEndOfFile(); read.leave() }
+                if exited.wait(timeout: .now() + timeout) == .timedOut {
+                    p.terminate()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+                    done.resume(returning: nil)
+                    return
+                }
+                guard read.wait(timeout: .now() + 2) == .success,
+                      p.terminationReason == .exit, p.terminationStatus == 0 else { done.resume(returning: nil); return }
                 done.resume(returning: String(decoding: data, as: UTF8.self))
             }
         }

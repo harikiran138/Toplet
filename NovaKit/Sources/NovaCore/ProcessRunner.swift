@@ -43,6 +43,10 @@ public enum ProcessRunner {
                 DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); reads.leave() }
                 if done.wait(timeout: .now() + timeout) == .timedOut {
                     process.terminate()
+                    // A process that ignores the polite signal is not left running behind a "timed out".
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                    }
                     continuation.resume(returning: Result(ok: false, out: "", err: "timed out"))
                     return
                 }

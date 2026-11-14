@@ -110,16 +110,27 @@ struct NotchAgentsHostView: View {
     private func refreshPlanQuota() {
         Task { @MainActor in
             var readings: [AgentQuotaReading] = []
+            // A fetch that came back empty keeps the last reading (with its own time) instead of a blank one
+            // stamped "now", which looked like fresh data.
+            let previous = runtime.center.quotaReadings
+            func add(_ fresh: AgentQuotaReading) {
+                if fresh.fiveHourPercent == nil, fresh.sevenDayPercent == nil,
+                   let last = previous.first(where: { $0.kind == fresh.kind }) {
+                    readings.append(last)
+                } else {
+                    readings.append(fresh)
+                }
+            }
             if Defaults[.enableClaudeProvider] {
                 let value = await ClaudeQuotaClient().fetchLimits()
-                readings.append(AgentQuotaReading(kind: .claudeCode,
+                add(AgentQuotaReading(kind: .claudeCode,
                     fiveHourPercent: value.session.map { $0.fraction * 100 }, sevenDayPercent: value.week.map { $0.fraction * 100 },
                     fiveHourReset: value.session?.resetsAt, sevenDayReset: value.week?.resetsAt,
                     todayEstimatedCost: nil, observedAt: Date()))
             }
             if Defaults[.enableCodexProvider] {
                 let value = await CodexQuotaClient().fetchLimits()
-                readings.append(AgentQuotaReading(kind: .codex,
+                add(AgentQuotaReading(kind: .codex,
                     fiveHourPercent: value.session.map { $0.fraction * 100 }, sevenDayPercent: value.week.map { $0.fraction * 100 },
                     fiveHourReset: value.session?.resetsAt, sevenDayReset: value.week?.resetsAt,
                     todayEstimatedCost: nil, observedAt: Date()))
