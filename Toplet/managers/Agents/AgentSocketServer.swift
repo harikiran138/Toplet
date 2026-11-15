@@ -370,7 +370,7 @@ final class AgentSocketServer {
             if case .reading = c.state {
                 self.stats.timedOut += 1
                 // A client that never half-closes may still have sent a complete payload.
-                if c.buffer.isEmpty { self.drop(c) } else { self.complete(c, lenient: true) }
+                if c.buffer.isEmpty { self.drop(c) } else { self.complete(c) }
             }
         }
         c.deadline = t
@@ -388,7 +388,7 @@ final class AgentSocketServer {
                 if c.buffer.count > limits.maxBytes { stats.tooLarge += 1; drop(c); return }
                 continue
             }
-            if n == 0 { complete(c, lenient: false); return }
+            if n == 0 { complete(c); return }
             if errno == EINTR { continue }
             if errno == EAGAIN || errno == EWOULDBLOCK { return }
             drop(c); return
@@ -396,7 +396,7 @@ final class AgentSocketServer {
     }
 
     /// Stops reading (the payload is complete) and processes it.
-    private func complete(_ c: Conn, lenient: Bool) {
+    private func complete(_ c: Conn) {
         c.deadline?.cancel(); c.deadline = nil
         c.readSource?.cancel()
         guard process(c) else { stats.malformed += 1; requestClose(c); return }

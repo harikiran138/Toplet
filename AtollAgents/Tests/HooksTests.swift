@@ -782,6 +782,39 @@ func testCodex() {
     let un = try! inst6.uninstallWithReport()
     check("both: uninstall removes from both", un.files.allSatisfy { $0.wroteFile } && inst6.state() == .notInstalled)
 
+    section("Uninstall: one unreadable file does not block the other")
+    for brokenAgent in [AgentKind.codex, .claudeCode] {
+        let (_, homeU) = newCase()
+        let instU = installer(homeU)
+        try! instU.installWithReport(claude: true, codex: true)
+        let brokenPath = brokenAgent == .codex ? instU.codexHooksPath : instU.claudeSettingsPath
+        let healthyPath = brokenAgent == .codex ? instU.claudeSettingsPath : instU.codexHooksPath
+        let who = brokenAgent == .codex ? "broken Codex file" : "broken Claude file"
+        let garbage = Data("{ not json".utf8)
+        try! garbage.write(to: URL(fileURLWithPath: brokenPath))
+        let e = errorOf { try instU.uninstallWithReport() }
+        check("\(who): Toplet's entries are removed from the healthy file", !(read(healthyPath) ?? "x").contains(".atoll/run/agent.sock"))
+        check("\(who): the broken file is left byte-identical", readData(brokenPath) == garbage)
+        if case .partiallyApplied(let rep, let failed, let reason)? = e {
+            check("\(who): the error names the skipped file and why", failed == brokenPath && reason.contains("not valid JSON"))
+            check("\(who): the report lists only the file that was changed", rep.files.count == 1 && rep.files[0].path == healthyPath && rep.files[0].wroteFile)
+            check("\(who): the message is a full sentence for the user", (e?.errorDescription ?? "").contains(brokenPath) && (e?.errorDescription ?? "").hasSuffix("."))
+        } else {
+            check("\(who): uninstall reports a partial result", false, "\(String(describing: e))")
+        }
+        check("\(who): Core's Void uninstall() reports it as well", (try? (instU as HookInstalling).uninstall()) == nil)
+    }
+    do {
+        let (_, homeW) = newCase()
+        let instW = installer(homeW)
+        write("[features]\nhooks = false\n", to: homeW.path + "/.codex/config.toml")
+        let viaCore = try! (instW as HookInstalling).installReportingWarnings(claude: true, codex: true)
+        check("installReportingWarnings: installs through Core's protocol", instW.state() == .installed(claude: true, codex: true))
+        check("installReportingWarnings: returns the disabled-hooks warning", viaCore.contains { $0.contains("hooks = false") })
+        check("installReportingWarnings: returns the Codex trust note", viaCore.contains(HookInstaller.codexTrustNote))
+        check("installReportingWarnings: a repeat install has no trust note", !(try! instW.installReportingWarnings(claude: true, codex: true)).contains(HookInstaller.codexTrustNote))
+    }
+
     section("Preflight: a later failure must not leave an earlier file written")
     if geteuid() != 0 {
         let (_, home7) = newCase()

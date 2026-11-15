@@ -396,6 +396,20 @@ func runMiscTests() async {
         eq(rr.run(executable: "/usr/bin/false", arguments: [], cwd: nil, timeout: 5, maxOutput: 100).status, 1, "runner: exit status")
         check(rr.run(executable: "/nonexistent/prog", arguments: [], cwd: nil, timeout: 5, maxOutput: 100).launchError != nil, "runner: launch failure reported")
         check(rr.run(executable: "/bin/pwd", arguments: [], cwd: work, timeout: 5, maxOutput: 200).stdout.contains((work as NSString).resolvingSymlinksInPath), "runner: cwd honoured")
+        // A background child keeps the pipe open after the command exits (what `claude --bg` does).
+        let began = Date()
+        let bg = rr.run(executable: "/bin/sh", arguments: ["-c", "sleep 4 & echo started"], cwd: nil, timeout: 10, maxOutput: 200)
+        check(Date().timeIntervalSince(began) < 2.5, "runner: returns when the command exits, not when its background child closes the pipe")
+        check(bg.succeeded && bg.stdout == "started\n", "runner: output written before the exit is still collected (\(bg.stdout.count) bytes)")
+        eq(rr.run(executable: "/bin/sh", arguments: ["-c", "printf out; printf err 1>&2"], cwd: nil, timeout: 5, maxOutput: 100).stderr, "err", "runner: stderr is collected")
+
+        let dirs = ExecutableLocator.searchDirs(home: "/h", path: "/usr/bin", listDir: { $0 == "/h/.nvm/versions/node" ? ["v9.11.2", "v22.3.0", "v18.20.4", ".DS_Store"] : [] })
+        for d in ["/h/.claude/local", "/h/.bun/bin", "/h/.volta/bin", "/h/.npm-global/bin"] {
+            check(dirs.contains(d), "locator: searches \(d)")
+        }
+        check(dirs.contains("/h/.nvm/versions/node/v22.3.0/bin") && !dirs.contains("/h/.nvm/versions/node/v9.11.2/bin"), "locator: searches only the newest nvm Node version")
+        eq(Array(dirs.prefix(6)), ["/usr/bin", "/h/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/bin", "/h/.claude/local"], "locator: the new places come after the existing ones, in order")
+        check(ExecutableLocator.newestNodeBin(home: "/h", listDir: { _ in [] }) == nil, "locator: no nvm folder adds nothing")
     }
 
     section("HookInstalling: read-only marker check and plug-in point")

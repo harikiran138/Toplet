@@ -296,7 +296,7 @@ struct NotchAgentsView: View {
         } else {
             HStack {
                 Button { ui.sessionsCollapsed.toggle() } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                             .rotationEffect(.degrees(ui.sessionsCollapsed ? 0 : 90))
                             .agentsAnimation(AgentsMotion.hover, value: ui.sessionsCollapsed, animates: animationsOn)
@@ -419,7 +419,9 @@ struct NotchAgentsView: View {
                 .lineLimit(2)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 16).padding(.vertical, 8)
-                .agentsGlass(shape: .capsule)
+                // Flat and opaque: the toast floats over glass cards, and glass is never stacked on glass.
+                .agentsInset(shape: .capsule)
+                .background(Capsule(style: .continuous).fill(Color(white: 0.14)))
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
                 .padding(.bottom, 8)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))

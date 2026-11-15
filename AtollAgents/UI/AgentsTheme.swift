@@ -43,6 +43,12 @@ enum AgentsTheme {
     /// 8 pt grid; corners are continuous and concentric: inner radius = outer radius - container padding.
     static let cardRadius: CGFloat = 16
     static let cardPadding: CGFloat = 8
+    /// Padding of the dashboard's four sub-tab cards. One value, so the content does not jump when the tab changes.
+    static let panelPadding: CGFloat = 12
+    /// Plan-limit warning steps, the same as the rest of the app: attention above 90 %, danger above 95 %.
+    static func limitColor(percent: Double) -> Color {
+        percent > 95 ? danger : (percent > 90 ? attention : success)
+    }
     static var innerRadius: CGFloat { cardRadius - cardPadding }    // 8
     static let chipRadius: CGFloat = 8
     static let minTarget: CGFloat = 28                              // HIG minimum hit target on macOS

@@ -70,16 +70,16 @@ struct AgentsDashboardView: View {
         VStack(alignment: .leading, spacing: 4) {
             Label(title, systemImage: symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             Text(value).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(color)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(9).agentsInset()
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(AgentsTheme.cardPadding).agentsInset()
     }
     private func activityMetric(_ label: String, _ value: String, _ color: Color) -> some View {
         HStack(spacing: 5) {
             Text(value).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(color)
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(6).agentsInset()
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(AgentsTheme.cardPadding).agentsInset()
     }
     private var overview: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             // Narrow notches (minimalistic UI, Dynamic Island style on external displays) get a 2 x 2 grid instead of
             // four squeezed cards.
             ViewThatFits(in: .horizontal) {
@@ -100,7 +100,7 @@ struct AgentsDashboardView: View {
                     subagentsLine
                 }
             }
-        }.padding(8).agentsGlass()
+        }.padding(AgentsTheme.panelPadding).agentsGlass()
     }
     private var workingMetric: some View { activityMetric("Working", "\(summary.running)", AgentsTheme.success) }
     private var needsYouMetric: some View { activityMetric("Needs you", "\(summary.waiting)", AgentsTheme.attention) }
@@ -190,7 +190,7 @@ struct AgentsDashboardView: View {
             }
             Text("Context percentage and plan limits are separate from tokens consumed. Log totals cover this Mac; they are not an account-wide bill.")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
-        }.padding(12).agentsGlass()
+        }.padding(AgentsTheme.panelPadding).agentsGlass()
     }
     private var quotaCards: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -208,7 +208,7 @@ struct AgentsDashboardView: View {
                     quotaRow("Weekly · all models", reading.sevenDayPercent, reading.sevenDayReset)
                     Text(usageAge(reading.observedAt))
                         .font(.system(size: 9)).foregroundStyle(.secondary)
-                }.padding(8).agentsInset()
+                }.padding(AgentsTheme.cardPadding).agentsInset()
             }
         }
     }
@@ -239,7 +239,7 @@ struct AgentsDashboardView: View {
                 }
                 Text(expired ? "Awaiting refresh" : "\(Int(min(100, max(0, percentage)).rounded()))%")
             }.font(.system(size: 10)).monospacedDigit()
-            if !expired { ProgressView(value: min(100, max(0, percentage)), total: 100).tint(percentage >= 85 ? AgentsTheme.attention : AgentsTheme.success) }
+            if !expired { ProgressView(value: min(100, max(0, percentage)), total: 100).tint(AgentsTheme.limitColor(percent: percentage)) }
         }
     }
 
@@ -270,7 +270,7 @@ struct AgentsDashboardView: View {
             HStack {
                 Label("Agent updates", systemImage: "bell.badge.fill").font(.headline)
                 Spacer()
-                Button("Clear") { center.activityNotices = [] }.disabled(center.activityNotices.isEmpty)
+                Button("Clear") { center.activityNotices = [] }.buttonStyle(AgentsButtonStyle(kind: .quiet)).disabled(center.activityNotices.isEmpty)
             }
             if center.activityNotices.isEmpty {
                 Text("New attention requests, failed sessions and finished turns appear here. No conversation content is stored.")
@@ -287,12 +287,12 @@ struct AgentsDashboardView: View {
                         Spacer()
                         Text(notice.category.rawValue).font(.system(size: 10)).foregroundStyle(notice.category == .needsYou ? AgentsTheme.attention : Color.secondary)
                         Text(AgentsFormat.coarse(since: notice.at, now: now)).font(.system(size: 10)).foregroundStyle(.secondary)
-                    }.padding(8).agentsInset()
+                    }.padding(AgentsTheme.cardPadding).agentsInset()
                 }.buttonStyle(.plain).help("Open the source session")
             }
             Text("Last 50 observed transitions · this run only · other apps require a supported integration")
                 .font(.system(size: 9)).foregroundStyle(.secondary)
-        }.padding(12).agentsGlass()
+        }.padding(AgentsTheme.panelPadding).agentsGlass()
     }
 
     private var focus: some View {
@@ -306,15 +306,16 @@ struct AgentsDashboardView: View {
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
                 ForEach([15, 25, 50], id: \.self) { minutes in
-                    Button("\(minutes)m") { center.focusTimer.reset(minutes: minutes) }.disabled(focusTimer.deadline != nil)
+                    Button("\(minutes)m") { center.focusTimer.reset(minutes: minutes) }
+                        .buttonStyle(AgentsButtonStyle(kind: .quiet)).disabled(focusTimer.deadline != nil)
                 }
                 Spacer()
-                Button("Reset") { center.focusTimer.reset() }
+                Button("Reset") { center.focusTimer.reset() }.buttonStyle(AgentsButtonStyle(kind: .quiet))
                 Button(focusTimer.deadline == nil ? "Start" : "Pause") {
                     if focusTimer.deadline == nil { if focusTimer.finished(at: now) { center.focusTimer.reset() }; center.focusTimer.start(at: now) }
                     else { center.focusTimer.pause(at: now) }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(AgentsButtonStyle(kind: .primary))
             }
-        }.padding(14).agentsGlass()
+        }.padding(AgentsTheme.panelPadding).agentsGlass()
     }
 }

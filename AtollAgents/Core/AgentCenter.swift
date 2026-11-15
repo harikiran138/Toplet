@@ -313,12 +313,20 @@ public final class AgentCenter: ObservableObject {
 
     public func installHooks(claude: Bool, codex: Bool) {
         do {
-            try hookInstaller.install(claude: claude, codex: codex)
+            let warnings = try hookInstaller.installReportingWarnings(claude: claude, codex: codex)
             hooksState = hookInstaller.state()
-            setNotice("Hooks installed. New agent sessions will report to Toplet.")
+            setNotice(AgentCenter.installNotice(warnings: warnings))
         } catch {
             hooksState = .error(error.localizedDescription)
         }
+    }
+
+    /// The files were written, but a warning means the hooks may still not run (disabled by a setting, blocked by a
+    /// managed policy, waiting for Codex's trust review). The first one replaces the plain confirmation.
+    static func installNotice(warnings: [String]) -> String {
+        let first = warnings.lazy.map { AgentText.clean($0, max: 400) }.first { !$0.isEmpty }
+        guard let first else { return "Hooks installed. New agent sessions will report to Toplet." }
+        return "Hooks installed, but check this: \(first)"
     }
 
     public func uninstallHooks() {

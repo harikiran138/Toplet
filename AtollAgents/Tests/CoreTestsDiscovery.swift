@@ -462,6 +462,30 @@ func runDiscoveryTests() async {
         let after2 = scans2.get()
         await sleepMs(150)
         eq(scans2.get(), after2, "refreshNow() after stop() does nothing")
+        // stop() is called on the main thread: it must not wait for a scan that is in flight, and that scan's result is dropped.
+        let scanning = Atomic(false), delivered = Atomic(0), release = DispatchSemaphore(value: 0)
+        let slowLoop = DiscoveryLoop(interval: 0.05, maxBackoff: 0.2, qos: .utility, scan: {
+            scanning.set(true)
+            _ = release.wait(timeout: .now() + 5)
+            return DiscoveryResult(sessions: [], complete: true, notes: [])
+        }, deliver: { _ in delivered.mutate { $0 += 1 } })
+        slowLoop.start()
+        check(await waitUntil(2) { scanning.get() }, "a slow scan is in flight")
+        let stopBegan = Date()
+        slowLoop.stop()
+        check(Date().timeIntervalSince(stopBegan) < 0.5, "stop() returns without waiting for the scan in flight")
+        slowLoop.start(); slowLoop.stop()
+        release.signal(); release.signal()
+        await sleepMs(300)
+        eq(delivered.get(), 0, "a scan that finishes after stop() delivers nothing, and a start() cancelled by stop() never runs")
+        eq(slowLoop.scanCount, 1, "...and no further scan starts")
+        scanning.set(false)
+        slowLoop.start()
+        check(await waitUntil(2) { scanning.get() }, "the loop can be started again after a stop")
+        release.signal()
+        check(await waitUntil(2) { delivered.get() == 1 }, "...and delivers again")
+        slowLoop.stop()
+        for _ in 0..<4 { release.signal() }
     }
 
     section("Real libproc (this process and spawned children)")

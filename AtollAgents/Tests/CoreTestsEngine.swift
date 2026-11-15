@@ -429,6 +429,24 @@ func runCenterTests() async {
         check(c3.lastNotice != nil, "...and sets a notice")
         c3.uninstallHooks()
         eq(c3.hooksState, .notInstalled, "uninstallHooks() publishes the state")
+        // Warnings from the installer reach the notice; an installer without them keeps the plain confirmation.
+        eq(AgentCenter.installNotice(warnings: []), "Hooks installed. New agent sessions will report to Toplet.", "no warning: the plain install notice")
+        final class WarningInstaller: HookInstalling {
+            var calls = 0
+            func preview() -> String { "" }
+            func install(claude: Bool, codex: Bool) throws { calls += 100 }
+            func installReportingWarnings(claude: Bool, codex: Bool) throws -> [String] { calls += 1; return ["settings.json sets disableAllHooks.\u{1B}[31m", "second"] }
+            func uninstall() throws {}
+            func state() -> HooksState { .installed(claude: true, codex: false) }
+        }
+        let wi = WarningInstaller()
+        c3.hookInstaller = wi
+        c3.installHooks(claude: true, codex: false)
+        eq(wi.calls, 1, "installHooks() uses the report-returning install, once")
+        check(c3.lastNotice?.contains("settings.json sets disableAllHooks.") == true, "the first install warning is shown in the notice")
+        check(c3.lastNotice?.contains("second") == false && c3.lastNotice?.contains("\u{1B}") == false, "...only the first, cleaned of control characters")
+        eq(c3.hooksState, .installed(claude: true, codex: false), "...and the hooks still count as installed")
+        c3.hookInstaller = fi
         fi.fail = "settings.json is not valid JSON"
         c3.installHooks(claude: true, codex: true)
         eq(c3.hooksState, .error("settings.json is not valid JSON"), "an installer failure becomes .error(message)")

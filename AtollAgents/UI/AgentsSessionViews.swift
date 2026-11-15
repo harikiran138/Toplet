@@ -234,7 +234,7 @@ struct SessionRowView: View {
                     .lineLimit(1)
                 Text(verbatim: est + AgentsFormat.coarse(since: passive ? session.lastEventAt : session.statusSince, now: now))
                     .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .fixedSize()
             }
         }
@@ -434,7 +434,9 @@ struct SessionDetailView: View {
             .accessibilityHint(subagentsOpen ? "Collapse" : "Expand")
             if subagentsOpen { ForEach(shown) { sub in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Circle().fill(subColor(sub.status)).frame(width: 6, height: 6).offset(y: -1).accessibilityHidden(true)
+                    // Sits 1 pt above the text baseline, as a layout rule instead of a drawn offset.
+                    Circle().fill(subColor(sub.status)).frame(width: 6, height: 6)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }.accessibilityHidden(true)
                     Text(verbatim: sub.type ?? "agent")
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
@@ -470,7 +472,7 @@ struct SessionDetailView: View {
     }
 
     private func lastText(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 7) {
+        HStack(alignment: .top, spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5).fill(AgentsTheme.color(for: session.key.kind).opacity(0.6)).frame(width: 2.5)
             Text(verbatim: text)
                 .font(.system(size: 11.5))

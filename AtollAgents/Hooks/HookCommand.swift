@@ -36,8 +36,6 @@ enum HookCommand {
 
     /// Literal text placed inside double quotes in the shell command; `$HOME` is expanded by the shell at run time.
     static let defaultSocketShellLiteral = "$HOME/.atoll/run/agent.sock"
-    /// What the literal above means for the server (the server creates the directory, never the installer).
-    static var defaultSocketRelativeToHome: String { ".atoll/run/agent.sock" }
 
     /// Hook `timeout` (seconds) for the blocking PermissionRequest hook.
     /// JUSTIFICATION: Atoll answers (or deliberately closes without answering so the agent falls back to its own

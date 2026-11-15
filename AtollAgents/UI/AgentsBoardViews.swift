@@ -57,7 +57,7 @@ struct BoardView: View {
     private var header: some View {
         HStack(spacing: 6) {
             Button { ui.boardCollapsed.toggle() } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 8.5, weight: .bold))
                         .rotationEffect(.degrees(ui.boardCollapsed ? 0 : 90))
@@ -277,7 +277,7 @@ struct BoardSectionView: View {
     }
 
     private var addTaskRow: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).frame(width: AgentsTheme.minTarget)
             TextField("Add a task, press Return", text: ui.draftBinding(for: section.id))
                 .textFieldStyle(.plain)
@@ -307,7 +307,7 @@ struct TaskRowView: View {
     @Environment(\.agentsMotion) private var m
 
     var body: some View {
-        HStack(alignment: .top, spacing: 7) {
+        HStack(alignment: .top, spacing: 8) {
             Button { actions.toggleTask(task.id) } label: {
                 AgentsCheckbox(isDone: task.isDone, size: 16)
                     .frame(width: AgentsTheme.minTarget, height: AgentsTheme.minTarget)
@@ -367,7 +367,7 @@ struct TaskRowView: View {
             Button { actions.deleteTask(task.id) } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .frame(width: AgentsTheme.minTarget, height: AgentsTheme.minTarget)
                     .contentShape(Rectangle())
             }

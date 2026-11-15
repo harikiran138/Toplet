@@ -428,6 +428,25 @@ struct SnapshotMain {
         settingsShot("ui_g_settings_disabled_dark", center: cG2, enabled: false, dark: true, height: 420)
         let cG3 = AgentCenter.preview(hooks: .error("~/.claude/settings.json is not valid JSON; Toplet did not touch it."))
         settingsShot("ui_g_settings_error_dark", center: cG3, dark: true)
+
+        // Reduce Transparency in the light Settings window: cards take the window's control background, not the
+        // notch's near-black fill (which left dark grey text on a black box). The notch itself keeps its dark fill.
+        func opaqueCardLuma(onWindow: Bool, dark: Bool) -> CGFloat? {
+            let card = Color.clear.frame(width: 160, height: 60).agentsGlass(onWindow: onWindow).padding(20)
+                .environment(\.agentsForceReduceTransparency, true)
+            guard let rep = bitmap(card, size: CGSize(width: 200, height: 100), dark: dark, settle: 0.1, forceAppKit: true),
+                  let c = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else { return nil }
+            return (c.redComponent + c.greenComponent + c.blueComponent) / 3
+        }
+        let lightWindow = opaqueCardLuma(onWindow: true, dark: false) ?? -1
+        let darkWindow = opaqueCardLuma(onWindow: true, dark: true) ?? 2
+        let notchCard = opaqueCardLuma(onWindow: false, dark: false) ?? 2
+        check("settings: Reduce Transparency card is light in a light window (luma \(String(format: "%.2f", lightWindow)))", lightWindow > 0.8)
+        check("settings: Reduce Transparency card is dark in a dark window (luma \(String(format: "%.2f", darkWindow)))", darkWindow < 0.35)
+        check("notch: Reduce Transparency card keeps its dark fill (luma \(String(format: "%.2f", notchCard)))", notchCard < 0.2)
+        check("limits: normal up to 90 %, attention above 90 %, danger above 95 %",
+              AgentsTheme.limitColor(percent: 90) == AgentsTheme.success && AgentsTheme.limitColor(percent: 90.5) == AgentsTheme.attention
+              && AgentsTheme.limitColor(percent: 95) == AgentsTheme.attention && AgentsTheme.limitColor(percent: 95.5) == AgentsTheme.danger)
         let previewText = "--- ~/.claude/settings.json\n+++ ~/.claude/settings.json (after install)\n@@ \"hooks\" @@\n+  \"PermissionRequest\": [{\n+    \"matcher\": \"\",\n+    \"hooks\": [{ \"type\": \"command\", \"command\": \"/usr/bin/nc -U ~/.atoll/run/agent.sock # atoll-agents\" }]\n+  }],\n"
         if let rep = bitmap(HookPreviewSheet(text: previewText, onClose: {}).background(Color(nsColor: .windowBackgroundColor)), size: CGSize(width: 560, height: 360), dark: false) {
             check("ui_g_preview_sheet: saved", save(rep, "ui_g_preview_sheet_light"))

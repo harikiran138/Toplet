@@ -23,7 +23,8 @@ import SwiftUI
 //   AgentsGlassGroup(spacing:)                     GlassEffectContainer on macOS 26+ so adjacent glass blends/morphs
 //
 // Paths (decided per element, in this order):
-//   1. Reduce Transparency            -> opaque Color(white: 0.14) fill + hairline, no blur
+//   1. Reduce Transparency            -> opaque Color(white: 0.14) fill + hairline, no blur (the window's control
+//                                        background for surfaces in Settings, which can be light)
 //   2. macOS 26+ (Liquid Glass)       -> glassEffect(_:in:), tint via .regular.tint, .interactive() for tappable surfaces
 //   3. macOS 14.6 ... 25 (fallback)   -> ultra-thin material + 0.5 pt white hairline + soft inner highlight
 // Increase Contrast strengthens the strokes on every path. The notch keeps its own black body: surfaces here are the
@@ -78,6 +79,8 @@ struct AgentsSurface: ViewModifier {
     var interactive: Bool
     var glassID: String?
     var namespace: Namespace.ID?
+    /// The surface sits in a normal window (Settings) that follows the light or dark appearance, not in the black notch.
+    var onWindow = false
 
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.agentsForceReduceTransparency) private var forcedReduceTransparency
@@ -99,8 +102,10 @@ struct AgentsSurface: ViewModifier {
         if reduceTransparency {
             let _ = AgentsSurfaceConfig.bump(.opaque)
             content
-                .background(s.fill(Color(white: 0.14)))
-                .overlay(s.strokeBorder(Color.white.opacity(highContrast ? 0.55 : 0.18), lineWidth: highContrast ? 1 : 0.5))
+                // The notch is always dark. A window is not: a dark box there would carry dark text in light mode.
+                .background(s.fill(onWindow ? Color(nsColor: .controlBackgroundColor) : Color(white: 0.14)))
+                .overlay(s.strokeBorder(onWindow ? Color.primary.opacity(highContrast ? 0.55 : 0.18) : Color.white.opacity(highContrast ? 0.55 : 0.18),
+                                        lineWidth: highContrast ? 1 : 0.5))
                 .overlay(tintStroke(s))
         } else if AgentsSurfaceConfig.wantsGlass {
             if #available(macOS 26.0, *) {
@@ -189,8 +194,8 @@ struct AgentsInset: ViewModifier {
 extension View {
     /// Container-level surface. Interactive surfaces get the Liquid Glass touch response on macOS 26.
     func agentsGlass(tint: Color? = nil, shape: AgentsShape = .rounded(AgentsTheme.cardRadius), interactive: Bool = false,
-                     id: String? = nil, in namespace: Namespace.ID? = nil) -> some View {
-        modifier(AgentsSurface(tint: tint, shape: shape, interactive: interactive, glassID: id, namespace: namespace))
+                     id: String? = nil, in namespace: Namespace.ID? = nil, onWindow: Bool = false) -> some View {
+        modifier(AgentsSurface(tint: tint, shape: shape, interactive: interactive, glassID: id, namespace: namespace, onWindow: onWindow))
     }
 
     /// Flat fill for content that sits inside an `agentsGlass` container (no glass on glass).

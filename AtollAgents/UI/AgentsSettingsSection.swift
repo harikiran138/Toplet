@@ -196,7 +196,7 @@ struct AgentsSettingsSection: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .agentsGlass(tint: AgentsTheme.success, shape: .rounded(AgentsTheme.cardRadius))
+            .agentsGlass(tint: AgentsTheme.success, shape: .rounded(AgentsTheme.cardRadius), onWindow: true)
 
             HStack(spacing: 10) {
                 AgentsGlassGroup(spacing: 12) {
@@ -224,7 +224,7 @@ struct AgentsSettingsSection: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .agentsGlass(tint: AgentsTheme.color(for: .codex), shape: .rounded(AgentsTheme.cardRadius))
+            .agentsGlass(tint: AgentsTheme.color(for: .codex), shape: .rounded(AgentsTheme.cardRadius), onWindow: true)
         } header: {
             Text("Hooks")
         }
@@ -266,7 +266,7 @@ struct AgentsSettingsSection: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .agentsGlass()
+            .agentsGlass(onWindow: true)
         } header: {
             Text("Privacy")
         }

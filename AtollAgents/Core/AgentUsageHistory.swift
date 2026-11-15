@@ -100,6 +100,9 @@ actor AgentUsageHistory {
                let data = try? Data(contentsOf: url), let old = try? JSONDecoder().decode(Archive.self, from: data), old.version == 1 {
                 archive = old
             }
+            // The report's timestamp moves only when records change. Without a starting value every pass before the
+            // first new record carried the current time, so an unchanged report looked new every 10 s.
+            lastChange = now
         }
         let cutoff = now.addingTimeInterval(-7 * 86400)
         let expired = archive.records.filter { $0.value.at < cutoff || $0.value.at > now }.map(\.key)
@@ -180,7 +183,7 @@ actor AgentUsageHistory {
             recordsChanged = false
         }
         // An unchanged refresh returns an identical report, so observers are not woken every pass.
-        return AgentUsageReport(records: sortedRecords, updatedAt: lastChange ?? now, indexing: indexing, issue: issue)
+        return AgentUsageReport(records: sortedRecords, updatedAt: lastChange, indexing: indexing, issue: issue)
     }
 
     private func markRecordsChanged(_ now: Date) {

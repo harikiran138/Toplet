@@ -78,7 +78,7 @@ struct ApprovalCardView: View {
     // MARK: Pieces
 
     private var titleRow: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             AgentGlyph(kind: kind, size: 18)
             Text(verbatim: project)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -104,7 +104,7 @@ struct ApprovalCardView: View {
     }
 
     private var summaryRow: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             Text(verbatim: approval.tool)
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(AgentsTheme.attention)

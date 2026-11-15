@@ -86,7 +86,7 @@ public enum HookInstallError: Error, Equatable, CustomStringConvertible, Localiz
         case .notWritable(let p, let r): return "Toplet cannot write \(p): \(r)."
         case .modifiedConcurrently(let p): return "\(p) changed while Toplet was preparing the edit; nothing was written. Try again."
         case .io(let p, let r): return "I/O error for \(p): \(r)."
-        case .partiallyApplied(_, let p, let r): return "Some changes were applied, but writing \(p) failed: \(r)."
+        case .partiallyApplied(_, let p, let r): return "Some changes were applied, but \(p) was not changed: \(r)"
         }
     }
     public var errorDescription: String? { description }

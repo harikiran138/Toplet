@@ -66,7 +66,6 @@ final class AgentEngine {
     private var publishScheduled = false
     private var lastPublish: DispatchTime?
     private(set) var publishCount = 0
-    private(set) var lastDiscoveryNotes: [String] = []
 
     init(config: Config = Config()) {
         self.config = config
@@ -223,7 +222,6 @@ final class AgentEngine {
             guard running else { return }
             let now = config.clock()
             SessionReducer.apply(discovered: result.sessions, complete: result.complete, policy: config.passive, to: &state, now: now)
-            lastDiscoveryNotes = result.notes
             runExpiry()
         }
     }

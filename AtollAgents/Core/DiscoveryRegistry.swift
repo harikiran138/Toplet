@@ -607,6 +607,13 @@ final class DiscoveryLoop {
     private var lastScan: DispatchTime?
     private let countLock = NSLock()
     private var _scanCount = 0
+    /// Bumped by every stop(), under `countLock`. A run that started before the latest stop is over, even while its
+    /// scan is still in flight, so stop() never has to wait for the queue.
+    private var _stops = 0
+    private var stops: Int { countLock.lock(); defer { countLock.unlock() }; return _stops }
+    /// The stop count the current run started with (queue only).
+    private var runEpoch = 0
+    private var live: Bool { running && runEpoch == stops }
     /// Number of scans so far (readable from any thread).
     var scanCount: Int { countLock.lock(); defer { countLock.unlock() }; return _scanCount }
 
@@ -626,15 +633,19 @@ final class DiscoveryLoop {
     }
 
     func start() {
+        let epoch = stops
         queue.async { [self] in
-            guard !running else { return }
-            running = true; emptyScans = 0
+            guard !running, epoch == stops else { return }   // a stop() that came after this start() wins
+            running = true; runEpoch = epoch; emptyScans = 0
             tick()
         }
     }
 
+    /// Returns at once: it is called on the main thread, and a scan can take seconds (process table, transcripts, the
+    /// optional CLI call). The run is over from this moment; the queue tidies up when the scan in flight returns.
     func stop() {
-        queue.sync {
+        countLock.lock(); _stops += 1; countLock.unlock()
+        queue.async { [self] in
             running = false
             timer?.cancel(); timer = nil
             refreshQueued = false
@@ -647,7 +658,7 @@ final class DiscoveryLoop {
         queue.async { [self] in
             guard active != on else { return }
             active = on
-            guard running else { return }
+            guard live else { return }
             if on, let last = lastScan, Double(DispatchTime.now().uptimeNanoseconds &- last.uptimeNanoseconds) / 1e9 >= activeInterval { tick() }
             else { arm() }
         }
@@ -655,28 +666,28 @@ final class DiscoveryLoop {
 
     func refreshNow() {
         queue.async { [self] in
-            guard running, !refreshQueued else { return }
+            guard live, !refreshQueued else { return }
             refreshQueued = true
             tick()
         }
     }
 
     private func tick() {
-        guard running else { return }
+        guard live else { return }
         refreshQueued = false
         timer?.cancel(); timer = nil
         let result = scan()
         countLock.lock(); _scanCount += 1; countLock.unlock()
         lastScan = .now()
         emptyScans = result.sessions.isEmpty ? emptyScans + 1 : 0
-        guard running else { return }
+        guard live else { return }   // stopped while scanning: the result is dropped
         deliver(result)
         arm()
     }
 
     private func arm() {
         timer?.cancel(); timer = nil
-        guard running else { return }
+        guard live else { return }
         var delay = DiscoveryLoop.delay(interval: interval, maxBackoff: maxBackoff, emptyScans: emptyScans, active: active, activeInterval: activeInterval)
         if let last = lastScan {   // time already elapsed since the last scan counts
             delay = max(0.05, delay - Double(DispatchTime.now().uptimeNanoseconds &- last.uptimeNanoseconds) / 1e9)

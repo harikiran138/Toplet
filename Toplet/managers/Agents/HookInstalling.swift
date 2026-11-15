@@ -24,6 +24,9 @@ public protocol HookInstalling {
     func preview(claude: Bool, codex: Bool) -> String
     /// Installs Atoll's marked hook entries for the selected agents (backup + atomic write; refuses on parse errors).
     func install(claude: Bool, codex: Bool) throws
+    /// The same install, returning what the user still has to know (hooks switched off by a setting or a managed
+    /// policy, Codex waiting for a trust review). Default: installs and reports nothing.
+    func installReportingWarnings(claude: Bool, codex: Bool) throws -> [String]
     /// Removes only Atoll's marked entries.
     func uninstall() throws
     /// Current state, read-only.
@@ -32,6 +35,10 @@ public protocol HookInstalling {
 
 public extension HookInstalling {
     func preview(claude: Bool, codex: Bool) -> String { preview() }
+    func installReportingWarnings(claude: Bool, codex: Bool) throws -> [String] {
+        try install(claude: claude, codex: codex)
+        return []
+    }
 }
 
 /// Default installer: installs nothing, but reports state by looking for Atoll's marker in the agents' hook files.

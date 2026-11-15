@@ -122,6 +122,11 @@ public final class HookInstaller: HookInstalling {
     /// Core's `HookInstalling` requirement (Void). Use `installWithReport` to get the details.
     public func install(claude: Bool, codex: Bool) throws { _ = try installWithReport(claude: claude, codex: codex) }
 
+    /// Core's `HookInstalling` requirement: the report's warnings, for the notice the app shows after an install.
+    public func installReportingWarnings(claude: Bool, codex: Bool) throws -> [String] {
+        try installWithReport(claude: claude, codex: codex).warnings
+    }
+
     /// Core's `HookInstalling` requirement (Void). Use `uninstallWithReport` to get the details.
     public func uninstall() throws { _ = try uninstallWithReport() }
 
@@ -136,11 +141,22 @@ public final class HookInstaller: HookInstalling {
 
     @discardableResult
     public func uninstallWithReport() throws -> HookInstallReport {
-        var steps: [(HooksFileEditor.Plan, (HooksFileEditor.Plan) throws -> HookFileChange)] = []
-        let c = try claudeEditor(), x = try codexEditor()
-        steps.append((try c.plan(.uninstall), c.commit))
-        steps.append((try x.plan(.uninstall), x.commit))
-        return try run(action: "uninstall", steps: steps)
+        // Each file is planned and written on its own: a hooks file Toplet cannot parse must not keep its entries in
+        // the other, healthy file. The file that fails is left untouched and reported.
+        let targets: [(String, () throws -> HookFileChange)] = [
+            (claudeSettingsPath, { let e = try self.claudeEditor(); return try e.commit(try e.plan(.uninstall)) }),
+            (codexHooksPath, { let e = try self.codexEditor(); return try e.commit(try e.plan(.uninstall)) }),
+        ]
+        var done = [HookFileChange]()
+        var failures = [(path: String, error: Error)]()
+        for (path, remove) in targets {
+            do { done.append(try remove()) } catch { failures.append((path, error)) }
+        }
+        let result = report(action: "uninstall", files: done)
+        guard let first = failures.first else { return result }
+        // Nothing was written anywhere: the plain error says it all. Otherwise say what was removed and what was skipped.
+        guard done.contains(where: { $0.wroteFile }) else { throw first.error }
+        throw HookInstallError.partiallyApplied(report: result, failedPath: first.path, reason: "\(first.error)")
     }
 
     /// All files were parsed and checked (plan) before the first write; commit them in order.
