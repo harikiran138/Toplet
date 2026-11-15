@@ -24,7 +24,7 @@ struct NotchGamesView: View {
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.78) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: NotchTabInset.columnGap) {
             sidebar
                 .frame(width: 136)
             VStack(spacing: 8) {
@@ -44,7 +44,7 @@ struct NotchGamesView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, NotchTabInset.plain)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

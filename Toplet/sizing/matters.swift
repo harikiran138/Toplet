@@ -28,6 +28,15 @@ let downloadSneakSize: CGSize = .init(width: 65, height: 1)
 let batterySneakSize: CGSize = .init(width: 160, height: 1)
 
 /// Layout budgets applied to the home view only while the side lyrics panel is active
+/// Insets of the open-notch tabs, so the content's left edge does not jump as you switch tabs. A tab that puts its
+/// content straight on the notch uses `plain`; a tab whose content sits in cards uses `cards`, because each card
+/// already carries 12 pt of padding inside. Two columns side by side are `columnGap` apart.
+enum NotchTabInset {
+    static let plain: CGFloat = 12
+    static let cards: CGFloat = 8
+    static let columnGap: CGFloat = 12
+}
+
 enum SideLyricsLayout {
     /// Room the standard player needs for its album art and five-button control row
     static let minimumPlayerWidth: CGFloat = 380

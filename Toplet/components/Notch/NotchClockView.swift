@@ -51,7 +51,7 @@ struct NotchClockView: View {
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: NotchTabInset.columnGap) {
             clockColumn.frame(width: 178)
             VStack(alignment: .leading, spacing: 8) {
                 Picker("Clock view", selection: Binding(get: { panel }, set: { p in withAnimation(spring) { panelRaw = p.rawValue } })) {
@@ -69,7 +69,7 @@ struct NotchClockView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, NotchTabInset.plain)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: draft != nil || isAddingZone) { _, editing in ui.isEditing = editing }

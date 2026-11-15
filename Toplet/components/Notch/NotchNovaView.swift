@@ -75,7 +75,7 @@ struct NotchNovaView: View {
                 .fill(LinearGradient(colors: [Palette.glassTop, Palette.glassBottom], startPoint: .top, endPoint: .bottom))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1))
         )
-        .padding(.horizontal, 8)
+        .padding(.horizontal, NotchTabInset.cards)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Nova, \(frame.label)")
     }

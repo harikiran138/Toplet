@@ -48,7 +48,7 @@ struct NotchTimerView: View {
     var body: some View {
         Group {
             if enableTimerFeature {
-                HStack(alignment: .top, spacing: timerManager.isTimerActive ? 0 : 20) {
+                HStack(alignment: .top, spacing: timerManager.isTimerActive ? 0 : NotchTabInset.columnGap) {
                     leftColumn
                     if shouldShowPresetColumn {
                         Divider()
@@ -58,8 +58,8 @@ struct NotchTimerView: View {
                     }
                 }
                 .frame(maxHeight: maxTabContentHeight, alignment: .top)
-                .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
+                .padding(.horizontal, NotchTabInset.plain)
+                .padding(.vertical, 6)
                 .transition(.opacity.combined(with: .blurReplace))
                 .onAppear { syncCustomDuration(with: customTimerDuration) }
                 .onChange(of: customTimerDuration) { _, newValue in syncCustomDuration(with: newValue) }

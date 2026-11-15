@@ -52,7 +52,7 @@ struct NotchLLMUsageView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, NotchTabInset.cards)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .onAppear { manager.refreshAll() }
         .onChange(of: showDetails) { _, _ in manager.refreshAll(force: true) }
