@@ -22,6 +22,7 @@ import SwiftUI
 struct DynamicIslandHeader: View {
     @EnvironmentObject var vm: DynamicIslandViewModel
     @EnvironmentObject var webcamManager: WebcamManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @ObservedObject var clipboardManager = ClipboardManager.shared
@@ -95,8 +96,8 @@ struct DynamicIslandHeader: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(vm.notchState == .closed ? 0 : 1)
-            .blur(radius: vm.notchState == .closed ? 20 : 0)
-            .animation(.smooth.delay(0.1), value: vm.notchState)
+            .blur(radius: vm.notchState == .closed && !reduceMotion ? 20 : 0)
+            .animation(reduceMotion ? nil : .smooth.delay(0.1), value: vm.notchState)
             .zIndex(2)
             .padding(8)
 
@@ -380,8 +381,8 @@ struct DynamicIslandHeader: View {
             .font(.system(.headline, design: .rounded))
             .frame(maxWidth: .infinity, alignment: .trailing)
             .opacity(vm.notchState == .closed ? 0 : 1)
-            .blur(radius: vm.notchState == .closed ? 20 : 0)
-            .animation(.smooth.delay(0.1), value: vm.notchState)
+            .blur(radius: vm.notchState == .closed && !reduceMotion ? 20 : 0)
+            .animation(reduceMotion ? nil : .smooth.delay(0.1), value: vm.notchState)
             .zIndex(2)
         }
         .foregroundColor(.gray)

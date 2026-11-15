@@ -69,6 +69,36 @@ struct UsageSnapshot: Equatable {
     var lastUpdated: Date = .distantPast
 }
 
+extension UsageSnapshot {
+    var hasLimits: Bool { sessionLimit != nil || weekLimit != nil }
+
+    /// What to store when this fresh reading lands on top of `current`, the snapshot shown right now.
+    /// Two refreshes can overlap (the pinned limits-only one and the one the user asks for), and one failed
+    /// quota request must not blank limits that were known a moment ago:
+    /// - a limits-only reading never drops token totals a full fetch stored meanwhile;
+    /// - a reading without limits keeps the last known ones.
+    func merged(onto current: UsageSnapshot?) -> UsageSnapshot {
+        guard let current else { return self }
+        if current.hasLocalTotals && !hasLocalTotals {
+            guard hasLimits, lastUpdated >= current.lastUpdated else { return current }
+            var out = current
+            out.sessionLimit = sessionLimit
+            out.weekLimit = weekLimit
+            out.modelLimits = modelLimits
+            out.plan = plan ?? current.plan
+            out.lastUpdated = lastUpdated
+            return out
+        }
+        guard !hasLimits, current.hasLimits else { return self }
+        var out = self
+        out.sessionLimit = current.sessionLimit
+        out.weekLimit = current.weekLimit
+        out.modelLimits = current.modelLimits
+        out.plan = plan ?? current.plan
+        return out
+    }
+}
+
 enum UsageResult {
     case loading
     case success(UsageSnapshot)

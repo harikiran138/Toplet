@@ -43,6 +43,7 @@ struct NotchTimerView: View {
     @State private var customSeconds: Int = 0
     @State private var isSyncingCustomDuration = false
     @State private var lockedAccentColor: Color?
+    @State private var scrollGestureToken = UUID()
 
     var body: some View {
         Group {
@@ -72,6 +73,7 @@ struct NotchTimerView: View {
         .onAppear {
             lockAccentColorIfNeeded()
         }
+        .onDisappear { vm.setScrollGestureSuppression(false, token: scrollGestureToken) }
         .onChange(of: timerManager.isTimerActive) { _, isActive in
             if isActive {
                 lockAccentColorIfNeeded()
@@ -145,6 +147,8 @@ struct NotchTimerView: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 .frame(height: listHeight)
+                // Scrolling the presets must not count as the swipe that closes the notch.
+                .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
             }
         }
         .frame(width: 210, alignment: .leading)

@@ -31,6 +31,7 @@ struct PinnedUsageModifier: ViewModifier {
     @Default(.pinnedUsageProvider) private var pinnedRaw
     @Default(.enableLLMUsageFeature) private var featureEnabled
     @Default(.llmUsagePercentStyle) private var percentStyle
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isVisible: Bool
     let isContentHidden: Bool
 
@@ -46,7 +47,7 @@ struct PinnedUsageModifier: ViewModifier {
                         .accessibilityHidden(isContentHidden)
                 }
             }
-            .animation(.smooth(duration: 0.28), value: height)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: height)
     }
 
     private func strip(provider: ProviderID, rows: [UsageLimitRow]) -> some View {

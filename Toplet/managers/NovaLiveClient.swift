@@ -9,7 +9,7 @@ struct NovaFrame: Decodable, Equatable {
     var phase: String
     var headline: String
     var status: String?
-    /// Nova's notice (an offline answer, code included, or an approval question). Missing from older Nova builds.
+    /// Nova's notice (a local answer, code included, or an approval question). Missing from older Nova builds.
     var toast: String?
     /// True while words a session never took wait for Resend. Missing from older frames.
     var lost: Bool?
@@ -46,16 +46,11 @@ final class NovaLiveClient: ObservableObject {
 
     @Published private(set) var frame: NovaFrame?
     @Published private(set) var isConnected = false
-    /// True while the built-in Nova runs. Kept for the views that read it.
-    @Published private(set) var isBuiltIn = false
 
     private let decoder = JSONDecoder()
     private var builtIn: NovaHost?
     private var builtInTimer: Timer?
     private var isWatched = false
-
-    /// Nothing to start any more (the socket is gone); kept so existing callers stay valid.
-    func start() {}
 
     func send(_ command: NovaCommand) {
         builtIn?.perform(command.rawValue)
@@ -63,7 +58,6 @@ final class NovaLiveClient: ObservableObject {
 
     func attachBuiltIn(_ host: NovaHost) {
         builtIn = host
-        isBuiltIn = true
         isConnected = true
         host.setWatched(isWatched)
         readBuiltIn()
@@ -74,7 +68,6 @@ final class NovaLiveClient: ObservableObject {
         builtInTimer?.invalidate()
         builtInTimer = nil
         builtIn = nil
-        isBuiltIn = false
         isConnected = false
         frame = nil
     }

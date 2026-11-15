@@ -750,9 +750,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // never quietly quits it when memory is tight (that exit leaves no crash report and no log line).
         ProcessInfo.processInfo.disableAutomaticTermination("Toplet notch is always active")
         ProcessInfo.processInfo.disableSuddenTermination()
-        // Nova's live captions for the Nova tab; reconnects by itself if Nova starts later.
-        if Defaults[.enableNovaTab] { NovaLiveClient.shared.start() }
-        // Nova inside Toplet; does nothing until "Run Nova inside Toplet" is on.
+        // Nova inside Toplet; does nothing until "Run Nova inside Toplet" is on. The Nova tab reads its frames.
         MainActor.assumeIsolated { NovaIntegration.shared.configure() }
         // If a previous run crashed while it had the system HUD or wallpaper processes stopped
         // (SIGSTOP), nothing resumed them. SIGCONT is harmless to a running process, so always send it.

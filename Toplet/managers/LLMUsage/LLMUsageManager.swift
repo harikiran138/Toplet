@@ -80,7 +80,17 @@ final class LLMUsageManager: ObservableObject {
                     }
                 }
             }
-            for await (id, result) in group { results[id] = result }
+            for await (id, result) in group {
+                // Another refresh, or a settings change, may have finished while this one waited:
+                // skip a provider switched off meanwhile, and merge into what is shown now, not
+                // into the copy taken when this refresh started.
+                guard enabledProviders.contains(where: { $0.id == id }) else { continue }
+                if case .success(let fresh) = result, case .success(let current) = results[id] {
+                    results[id] = .success(fresh.merged(onto: current))
+                } else {
+                    results[id] = result
+                }
+            }
         }
     }
 

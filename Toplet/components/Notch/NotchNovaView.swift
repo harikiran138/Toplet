@@ -11,8 +11,12 @@ struct NotchNovaView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrollGestureToken = UUID()
 
-    private static let glassTop = Color(red: 0.09, green: 0.42, blue: 0.45)
-    private static let glassBottom = Color(red: 0.06, green: 0.31, blue: 0.35)
+    /// NovaKit's theme colours (NovaCompanionUI `NovaTheme`), which this file does not import. One copy, so they cannot drift.
+    private enum Palette {
+        static let aqua = Color(red: 0.25, green: 0.90, blue: 0.90)
+        static let glassTop = Color(red: 0.09, green: 0.42, blue: 0.45)
+        static let glassBottom = Color(red: 0.06, green: 0.31, blue: 0.35)
+    }
 
     var body: some View {
         Group {
@@ -24,7 +28,6 @@ struct NotchNovaView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            nova.start()
             nova.setWatched(true)
         }
         .onDisappear {
@@ -69,10 +72,10 @@ struct NotchNovaView: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(LinearGradient(colors: [Self.glassTop, Self.glassBottom], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [Palette.glassTop, Palette.glassBottom], startPoint: .top, endPoint: .bottom))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1))
         )
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Nova, \(frame.label)")
     }
@@ -118,9 +121,9 @@ struct NotchNovaView: View {
                 Button("Turn on Nova…", action: openNovaSettings)
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.25, green: 0.90, blue: 0.90))
+                    .foregroundStyle(Palette.aqua)
             }
-            NovaSessionsMenu(accent: Color(red: 0.25, green: 0.90, blue: 0.90))
+            NovaSessionsMenu(accent: Palette.aqua)
         }
     }
 

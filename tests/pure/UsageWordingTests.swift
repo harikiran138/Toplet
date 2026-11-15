@@ -33,4 +33,20 @@ check(g.map { "\($0.title)=\(UsageLimitWording.percent($0.limit, style: .used))"
 check(UsageLimitWording.rows(for: .antigravity, snapshot: ag, antigravityPool: "claude").map { UsageLimitWording.percent($0.limit, style: .used) }.joined(), "80%")
 check(UsageLimitWording.rows(for: .claude, snapshot: UsageSnapshot()).isEmpty ? "empty" : "rows", "empty")
 check("\(UsageLimitWording.gaugeLevel(0.9))|\(UsageLimitWording.gaugeLevel(0.92))|\(UsageLimitWording.gaugeLevel(0.95))|\(UsageLimitWording.gaugeLevel(0.96))|\(UsageLimitWording.gaugeLevel(0))", "normal|high|high|critical|normal")
+// UsageSnapshot.merged(onto:): overlapping refreshes and a failed quota request (UsageProvider.swift).
+let t0 = now, t1 = now.addingTimeInterval(60)
+var full = UsageSnapshot(); full.hasLocalTotals = true; full.today.inputTokens = 900; full.lastUpdated = t0
+full.sessionLimit = UsageLimit(used: 40, limit: 100); full.weekLimit = UsageLimit(used: 10, limit: 100); full.plan = "Max 5x"
+var fullNoQuota = UsageSnapshot(); fullNoQuota.hasLocalTotals = true; fullNoQuota.today.inputTokens = 950; fullNoQuota.lastUpdated = t1
+let kept = fullNoQuota.merged(onto: full) // quota request failed: fresh totals, last known limits
+check("\(kept.today.inputTokens)|\(Int(kept.sessionLimit?.used ?? -1))|\(Int(kept.weekLimit?.used ?? -1))|\(kept.plan ?? "nil")", "950|40|10|Max 5x")
+var limitsOnly = UsageSnapshot(); limitsOnly.sessionLimit = UsageLimit(used: 55, limit: 100); limitsOnly.lastUpdated = t1
+let overlaid = limitsOnly.merged(onto: full) // limits-only reading built before the full fetch landed: totals survive
+check("\(overlaid.today.inputTokens)|\(Int(overlaid.sessionLimit?.used ?? -1))|\(overlaid.weekLimit == nil)|\(overlaid.hasLocalTotals)|\(overlaid.lastUpdated == t1)", "900|55|true|true|true")
+var older = limitsOnly; older.lastUpdated = t0.addingTimeInterval(-60)
+check(older.merged(onto: full) == full ? "current" : "replaced", "current") // an older limits-only reading never wins
+check(UsageSnapshot().merged(onto: full) == full ? "current" : "replaced", "current") // empty reading keeps what is shown
+check(full.merged(onto: nil) == full ? "fresh" : "changed", "fresh")
+var newer = full; newer.sessionLimit = UsageLimit(used: 70, limit: 100); newer.weekLimit = nil; newer.lastUpdated = t1
+check(newer.merged(onto: full) == newer ? "fresh" : "changed", "fresh") // a reading with limits replaces them as reported
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)

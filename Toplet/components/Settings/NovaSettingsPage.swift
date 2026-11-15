@@ -5,8 +5,8 @@ import SwiftUI
 
 /// Settings page "Nova" (Developer group). The switch that runs Nova inside Toplet, and Nova's own preferences.
 /// These are bound to the same `NovaSettings` object the built-in Nova uses, which reads and writes Nova's own
-/// preferences domain (`dev.nova.app`), so Nova.app and Toplet always share one set of settings. Options that only
-/// meant something for Nova.app's floating pill (size, glass, mini pill) are left out; the notch has none of them.
+/// preferences domain (`dev.nova.app`), kept from the retired Nova.app so its settings carried over. Options that
+/// only meant something for Nova.app's floating pill (size, glass, mini pill) are left out; the notch has none of them.
 struct NovaSettingsPage: View {
     @ObservedObject private var integration = NovaIntegration.shared
     @ObservedObject private var settings = NovaIntegration.shared.settings
@@ -127,11 +127,13 @@ struct NovaSettingsPage: View {
                 Toggle("Follow the session that has voice focus", isOn: $settings.followFocusedSession)
                 Toggle("Restore voice focus when none is set", isOn: $settings.autoRefocus)
                 Toggle("Turn voice back on if it stops by itself", isOn: $settings.keepVoiceOn)
-                VStack(alignment: .leading, spacing: 2) {
-                    Toggle("Open a new session for new work when the current one is busy", isOn: $settings.autoNewSession)
-                    Text("A session opened this way starts real work in that folder, without its folder settings. It never opens while another one runs.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                Toggle(isOn: $settings.autoNewSession) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Open a new session for new work when the current one is busy")
+                        Text("A session opened this way starts real work in that folder, without its folder settings. It never opens while another one runs.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .settingsHighlight(id: highlightID("Open a new session for new work"))
             } header: {

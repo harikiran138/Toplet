@@ -60,7 +60,7 @@ struct AIAgentsSettings: View {
                     Defaults.Toggle(key: .agentsNotifyOnFinish) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Sound when an agent finishes")
-                            Text("Plays a soft system sound when a session finishes while you are not looking at the Agents tab. Off by default.")
+                            Text("Plays a soft system sound when a session finishes, and a different one when a session asks for approval, while you are not looking at the Agents tab. Off by default.")
                                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }

@@ -716,8 +716,7 @@ struct SettingsView: View {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .glassEffect(
                             .clear
-                                .tint(Color.white.opacity(0.1))
-                                .interactive(),
+                                .tint(Color.white.opacity(0.1)),
                             in: .rect(cornerRadius: 18)
                         )
                 } else {
@@ -960,7 +959,7 @@ struct SettingsView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(0.08))
+                    .stroke(Color(nsColor: .separatorColor))
             )
         }
 
@@ -1013,7 +1012,7 @@ struct SettingsView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(0.08))
+                    .stroke(Color(nsColor: .separatorColor))
             )
             .shadow(color: Color.black.opacity(0.2), radius: 8, y: 4)
             .transition(.opacity.combined(with: .move(edge: .top)))

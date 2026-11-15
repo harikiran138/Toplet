@@ -147,6 +147,7 @@ private struct TabRowScrollBridge: NSViewRepresentable {
 
 struct TabSelectionView: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @State private var edges = TabRowEdges()
     @State private var isHoveringRow = false
@@ -253,7 +254,7 @@ struct TabSelectionView: View {
             .onHover { isHoveringRow = $0 }
             .onChange(of: selectedID) { _, id in
                 guard let id else { return }
-                withAnimation(.smooth) { proxy.scrollTo(id, anchor: .center) }
+                withAnimation(reduceMotion ? nil : .smooth) { proxy.scrollTo(id, anchor: .center) }
             }
             .onAppear {
                 ensureValidSelection(with: tabs)

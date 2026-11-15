@@ -278,8 +278,12 @@ final class AgentsRuntime: ObservableObject {
     private func unseenChanged(_ count: Int) {
         defer { lastUnseen = count }
         guard count > lastUnseen, Defaults[.agentsNotifyOnFinish], !tabVisible else { return }
-        NSSound(named: NSSound.Name("Glass"))?.play()
+        NSSound(named: NSSound.Name(Self.finishedSound))?.play()
     }
+
+    /// System sounds behind the one "Sound when an agent finishes" switch: finished, and "needs your approval".
+    private static let finishedSound = "Glass"
+    private static let approvalSound = "Ping"
 
     // MARK: Actions used by the notch views
 
@@ -336,6 +340,10 @@ final class AgentsRuntime: ObservableObject {
         let ids = Set(pending.map(\.id))
         for approval in pending where !knownPending.contains(approval.id) {
             AgentsLog.note("event kind=PermissionRequest agent=\(approval.sessionKey.kind.rawValue)")
+        }
+        // One sound for a batch of new requests, and a different one from "finished" so they can be told apart.
+        if !ids.isSubset(of: knownPending), Defaults[.agentsNotifyOnFinish], !tabVisible {
+            NSSound(named: NSSound.Name(Self.approvalSound))?.play()
         }
         let closedCount = knownPending.subtracting(ids).count
         if closedCount > 0 { AgentsLog.note("approvals-closed count=\(closedCount)") }

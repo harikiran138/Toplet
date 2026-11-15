@@ -29,6 +29,7 @@ struct NotchLLMUsageView: View {
     @ObservedObject private var manager = LLMUsageManager.shared
     @State private var antigravityPool: AntigravityPool = .gemini
     @State private var scrollGestureToken = UUID()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Default(.showLLMUsageDetails) private var showDetails
     @Default(.llmUsagePercentStyle) private var percentStyle
     @Default(.pinnedUsageProvider) private var pinnedProvider
@@ -42,15 +43,17 @@ struct NotchLLMUsageView: View {
     var body: some View {
         // Ticks every 30 s (from now, not the minute boundary, so countdowns never overstate) while the tab is open.
         TimelineView(.periodic(from: Date(), by: 30)) { context in
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(enabledProviders) { provider in
-                    card(for: provider, now: context.date)
+            // Neighbouring glass cards share one container so they blend on macOS 26.
+            NotchSurfaceGroup(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(enabledProviders) { provider in
+                        card(for: provider, now: context.date)
+                    }
                 }
             }
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .environment(\.colorScheme, .dark)
         .onAppear { manager.refreshAll() }
         .onChange(of: showDetails) { _, _ in manager.refreshAll(force: true) }
     }
@@ -69,8 +72,8 @@ struct NotchLLMUsageView: View {
                 if case .success(let snap) = result, let plan = snap.plan {
                     Text(plan)
                         .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
                         .background(.white.opacity(0.12), in: Capsule())
                         .foregroundStyle(.secondary)
                 }
@@ -110,7 +113,7 @@ struct NotchLLMUsageView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(12)
         // Stretch every card to the height the panel offers so the row stays uniform
         // (the intent behind the former fixed card height) without a hard-coded size
         // that either clips content or leaves blank space.
@@ -191,7 +194,7 @@ struct NotchLLMUsageView: View {
     private func pinButton(_ provider: ProviderID) -> some View {
         let pinned = pinnedProvider == provider.rawValue
         return Button {
-            withAnimation(.smooth) {
+            withAnimation(reduceMotion ? nil : .smooth) {
                 pinnedProvider = pinned ? "" : provider.rawValue
             }
         } label: {
@@ -222,7 +225,7 @@ struct NotchLLMUsageView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .rotationEffect(.degrees(manager.isRefreshing ? 180 : 0))
-                    .animation(.smooth, value: manager.isRefreshing)
+                    .animation(reduceMotion ? nil : .smooth, value: manager.isRefreshing)
                     .frame(width: 24, height: 14)
                     .novaTallHitArea() // the footer row stays 14 pt tall; clicks land on 22 pt
             }
@@ -295,7 +298,8 @@ struct NotchLLMUsageView: View {
                 }
             }
         }
-        .frame(height: 135)
+        // Takes the height the card has left (the card stretches to the panel) instead of a fixed 135 pt.
+        .frame(maxHeight: .infinity)
     }
 
     private func quotaRow(_ label: String, _ value: Int?, prominent: Bool = false) -> some View {

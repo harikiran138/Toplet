@@ -6,11 +6,9 @@ actor ClaudeCredentialStore {
 
     fileprivate func get() -> ClaudeQuotaClient.Credentials? { cached }
     fileprivate func set(_ creds: ClaudeQuotaClient.Credentials) { cached = creds }
-    fileprivate func clear() { cached = nil }
 
-    // Atomically replace the cache with a fresh load from source. Running the load
-    // inside the actor closes the window where a concurrent reader could slot a stale
-    // credential in between a separate clear() and set().
+    // Atomically replace the cache with a fresh load from source, so a concurrent reader
+    // cannot slot a stale credential in between.
     fileprivate func reload(from load: @Sendable () -> ClaudeQuotaClient.Credentials?) -> ClaudeQuotaClient.Credentials? {
         cached = load()
         return cached
@@ -21,34 +19,21 @@ struct ClaudeQuotaClient {
     let session: URLSession
     init(session: URLSession = URLSession(configuration: .ephemeral)) { self.session = session }
 
-    /// Where a credential was read from, so a refreshed pair can be written back to the
-    /// same item and nothing else: service alone can match several Keychain items.
-    fileprivate enum CredentialSource: Sendable {
-        case file(URL)
-        case keychain(service: String, account: String?)
-    }
-
-    /// One Claude Code OAuth credential. `raw` is the credential JSON exactly as read:
-    /// Claude Code keeps more under `claudeAiOauth` than the three fields used here
-    /// (scopes, subscriptionType, rateLimitTier, refreshTokenExpiresAt), and a write-back
-    /// must hand all of it back untouched.
+    /// Claude Code's OAuth access token and its expiry, read and never written (see `validAccessToken`).
     fileprivate struct Credentials: Sendable {
         let accessToken: String
-        let refreshToken: String
         let expiresAt: Int64
-        let raw: Data
-        let source: CredentialSource
 
         /// nil when the JSON has no usable pair. A logged-out Claude Code leaves the item in
-        /// place with empty tokens and `expiresAt: 0`; that is "no credential", not one to refresh.
-        static func parse(_ data: Data, source: CredentialSource) -> Credentials? {
+        /// place with empty tokens and `expiresAt: 0`; that is "no credential".
+        static func parse(_ data: Data) -> Credentials? {
             guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let oauth = obj["claudeAiOauth"] as? [String: Any],
                   let access = oauth["accessToken"] as? String, !access.isEmpty,
-                  let refresh = oauth["refreshToken"] as? String, !refresh.isEmpty,
+                  (oauth["refreshToken"] as? String)?.isEmpty == false, // empty once Claude Code is signed out
                   let expires = (oauth["expiresAt"] as? NSNumber)?.int64Value
             else { return nil }
-            return Credentials(accessToken: access, refreshToken: refresh, expiresAt: expires, raw: data, source: source)
+            return Credentials(accessToken: access, expiresAt: expires)
         }
     }
 
@@ -183,13 +168,13 @@ struct ClaudeQuotaClient {
     // per-install hash suffix and no longer updates the un-suffixed item.
     private static func loadCredentialsFromSource() -> Credentials? {
         let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/.credentials.json")
-        if let data = try? Data(contentsOf: path), let parsed = Credentials.parse(data, source: .file(path)) {
+        if let data = try? Data(contentsOf: path), let parsed = Credentials.parse(data) {
             return parsed
         }
         guard let item = KeychainReader.freshestGenericPassword(
             servicePrefix: "Claude Code-credentials", readSecret: ClaudeKeychainStore.read
         ) else { return nil }
-        return Credentials.parse(Data(item.secret.utf8), source: .keychain(service: item.service, account: item.account))
+        return Credentials.parse(Data(item.secret.utf8))
     }
 
     /// Read-only by design: Toplet never refreshes Claude Code's token or writes it back. A refresh

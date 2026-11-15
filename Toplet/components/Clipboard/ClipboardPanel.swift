@@ -268,6 +268,7 @@ struct ClipboardPanelHeader: View {
     @FocusState private var isSearchFieldFocused: Bool
     @State private var isSearchHovered = false
     @State private var isClearHovered = false
+    @State private var showClearHistoryConfirm = false
 
     private var canClear: Bool {
         selectedTab == .history ? !clipboardManager.regularHistory.isEmpty : !clipboardManager.pinnedItems.isEmpty
@@ -324,7 +325,7 @@ struct ClipboardPanelHeader: View {
 
                 Button {
                     if selectedTab == .history {
-                        clipboardManager.clearHistory()
+                        showClearHistoryConfirm = true
                     } else {
                         clipboardManager.clearPinnedItems()
                     }
@@ -346,6 +347,13 @@ struct ClipboardPanelHeader: View {
                 .onHover { isClearHovered = $0 }
                 .animation(.easeOut(duration: 0.16), value: isClearHovered)
                 .help(selectedTab == .history ? "Clear history" : "Clear favorites")
+                .accessibilityLabel(selectedTab == .history ? "Clear history" : "Clear favorites")
+                .confirmationDialog("Clear Clipboard History?", isPresented: $showClearHistoryConfirm) {
+                    Button("Clear History", role: .destructive) { clipboardManager.clearHistory() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This removes every saved clipboard item.")
+                }
             }
         }
         .padding(.horizontal, ClipboardPanelMetrics.contentInset)

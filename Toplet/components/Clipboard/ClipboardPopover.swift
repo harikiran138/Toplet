@@ -86,6 +86,9 @@ struct ClipboardPopoverHeader: View {
     @Binding var searchText: String
     @ObservedObject var clipboardManager = ClipboardManager.shared
     @FocusState private var isSearchFieldFocused: Bool
+    /// The first click on the trash arms it ("Clear History?"); the second clears. Kept inside the popover
+    /// because a dialog would take focus from it and close it.
+    @State private var confirmingClearHistory = false
     
     var body: some View {
         VStack(spacing: 8) {
@@ -102,18 +105,39 @@ struct ClipboardPopoverHeader: View {
                 Spacer()
                 
                 // Clear button
+                if confirmingClearHistory {
+                    Button("Cancel") { confirmingClearHistory = false }
+                        .buttonStyle(PlainButtonStyle())
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .frame(minHeight: 24)
+                        .contentShape(Rectangle())
+                }
                 Button(action: {
                     if selectedTab == .history {
-                        clipboardManager.clearHistory()
+                        if confirmingClearHistory {
+                            clipboardManager.clearHistory()
+                            confirmingClearHistory = false
+                        } else {
+                            confirmingClearHistory = true
+                        }
                     } else {
                         clipboardManager.clearPinnedItems()
                     }
                 }) {
-                    Image(systemName: "trash")
-                        .foregroundColor(.red)
-                        .font(.system(size: 11))
+                    HStack(spacing: 4) {
+                        Image(systemName: "trash")
+                        if confirmingClearHistory { Text("Clear History?").fontWeight(.semibold) }
+                    }
+                    .foregroundColor(.red)
+                    .font(.system(size: 11))
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(PlainButtonStyle())
+                .help(selectedTab == .history ? (confirmingClearHistory ? "Click again to clear the history" : "Clear history") : "Clear favorites")
+                .accessibilityLabel(selectedTab == .history ? (confirmingClearHistory ? "Confirm clear history" : "Clear history") : "Clear favorites")
+                .onChange(of: selectedTab) { _, _ in confirmingClearHistory = false }
                 .disabled(selectedTab == .history ? clipboardManager.clipboardHistory.isEmpty : clipboardManager.pinnedItems.isEmpty)
             }
             .padding(.horizontal, 14)

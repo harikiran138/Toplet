@@ -35,9 +35,9 @@ final class NovaIntegration: ObservableObject {
     static let shared = NovaIntegration()
 
     enum State: Equatable {
-        /// The switch is off: Nova.app, if running, is what the tab shows.
+        /// The switch is off: nothing of Nova runs and the Nova tab is empty.
         case off
-        /// The switch is on, but Nova.app holds Nova's lock.
+        /// The switch is on, but another Nova (an old Nova.app started by hand) holds Nova's lock.
         case waitingForNovaApp
         case running
     }
@@ -60,6 +60,7 @@ final class NovaIntegration: ObservableObject {
         guard !isCheckingConnections else { return }
         isCheckingConnections = true
         refreshWake()
+        refreshHookFeed()
         Task { @MainActor in
             async let account = ClaudeCLIUsage.accountStatus()
             async let limits = ClaudeCLIUsage.fetchLimits()
@@ -109,8 +110,8 @@ final class NovaIntegration: ObservableObject {
     @Published private(set) var wakeGate: Bool?
     @Published private(set) var wakePhrase = "Hey Jarvis"
 
-    /// Reads parlard's state without starting anything, for while Nova.app runs Nova: it has no watcher and no model,
-    /// so asking it never wakes the built-in Nova's listeners.
+    /// Reads parlard's state without starting anything, for while Nova is not running inside Toplet: it has no
+    /// watcher and no model, so asking it never wakes the built-in Nova's listeners.
     private lazy var wakeReader: ParlarClient = {
         let settings = host.settings
         return ParlarClient(pathOverride: { settings.parlarPath.isEmpty ? nil : settings.parlarPath })
@@ -172,7 +173,7 @@ final class NovaIntegration: ObservableObject {
     }
 
     /// Sets the personality through Nova's own `setPersona`, exactly what the spoken command does. It works whether
-    /// Nova runs inside Toplet or in Nova.app: the setting is parlar's file, and parlar reads it at every delivery.
+    /// or not Nova is running: the setting is parlar's file, and parlar reads it at every delivery.
     func setPersona(_ preset: String) {
         if host.model.setPersona(preset) { persona = preset }
         NovaIntegrationLog.note("persona set")
@@ -255,23 +256,38 @@ extension NovaIntegration {
                     if case .installed(let claude, _) = hooks { claudeHooks = claude }
                     // A partial install (an event this Claude version doesn't offer, such as TeammateIdle, left out)
                     // still sends tool starts and ends, which is all Nova needs.
-                    if !claudeHooks, running {
-                        switch HookInstaller().detailedState().claude {
-                        case .installed, .partial: claudeHooks = true
-                        default: break
-                        }
-                    }
-                    let on = running && claudeHooks
-                    NovaIntegrationLog.note("hook feed check: agents \(running ? "running" : "stopped"), claude hooks \(claudeHooks ? "installed" : "missing")")
-                    if self.hookCenter !== center { self.hookCenter?.onHookEvent = nil }
-                    self.hookCenter = center
-                    center.onHookEvent = on ? { [weak self] ev in self?.forwardHook(ev) } : nil
-                    guard on != self.host.activity.toolsFromHooks else { return }
-                    self.host.activity.toolsFromHooks = on
-                    self.liveToolFeed = on
-                    NovaIntegrationLog.note("tools from \(on ? "hooks" : "transcript")")
+                    if !claudeHooks, running { claudeHooks = NovaIntegration.claudeHooksOnDisk() }
+                    self.applyHookFeed(center: center, running: running, claudeHooks: claudeHooks)
                 }
             }
+    }
+
+    /// The agents center's `hooksState` only changes on start, install, uninstall and "Refresh discovery", so hooks
+    /// added or removed outside Toplet leave it stale. A connection check reads the settings file itself.
+    fileprivate func refreshHookFeed() {
+        guard state == .running, hookWatch != nil else { return }
+        let center = AgentsRuntime.shared.center
+        let running = center.isRunning
+        applyHookFeed(center: center, running: running, claudeHooks: running && Self.claudeHooksOnDisk())
+    }
+
+    private static func claudeHooksOnDisk() -> Bool {
+        switch HookInstaller().detailedState().claude {
+        case .installed, .partial: return true
+        default: return false
+        }
+    }
+
+    private func applyHookFeed(center: AgentCenter, running: Bool, claudeHooks: Bool) {
+        let on = running && claudeHooks
+        NovaIntegrationLog.note("hook feed check: agents \(running ? "running" : "stopped"), claude hooks \(claudeHooks ? "installed" : "missing")")
+        if hookCenter !== center { hookCenter?.onHookEvent = nil }
+        hookCenter = center
+        center.onHookEvent = on ? { [weak self] ev in self?.forwardHook(ev) } : nil
+        guard on != host.activity.toolsFromHooks else { return }
+        host.activity.toolsFromHooks = on
+        liveToolFeed = on
+        NovaIntegrationLog.note("tools from \(on ? "hooks" : "transcript")")
     }
 
     fileprivate func disconnectHooks() {

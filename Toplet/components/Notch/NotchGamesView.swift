@@ -47,7 +47,6 @@ struct NotchGamesView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .environment(\.colorScheme, .dark)
     }
 
     // MARK: Sidebar

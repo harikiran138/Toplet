@@ -1155,7 +1155,8 @@ final class SystemTimerBridge: ObservableObject {
     private func postAccessibilityWarningIfNeeded() {
         guard !didWarnAboutAccessibility else { return }
         didWarnAboutAccessibility = true
-        logError("Accessibility permission missing; prompt user to enable it")
+        // Not a fault: the person has not granted the permission. Said once per launch, never prompted, never retried.
+        logInfo("Accessibility not granted; Clock timers are mirrored without the Accessibility fallback")
         DispatchQueue.main.async {
             debugPrint("[SystemTimerBridge] Accessibility permission is required to mirror Clock timers. Grant access in System Settings → Privacy & Security → Accessibility.")
         }

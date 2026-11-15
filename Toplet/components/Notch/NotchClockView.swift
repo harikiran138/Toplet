@@ -35,6 +35,8 @@ struct NotchClockView: View {
     @ObservedObject private var alarms = AlarmManager.shared
     @ObservedObject private var location = NotchLocation.shared
     @ObservedObject private var ui = ClockUIState.shared
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @State private var scrollGestureToken = UUID()
     @Default(.clockHourFormat) private var hourFormat
     @Default(.worldClockZones) private var zones
     @Default(.notchAlarms) private var alarmList
@@ -70,9 +72,13 @@ struct NotchClockView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .environment(\.colorScheme, .dark)
         .onChange(of: draft != nil || isAddingZone) { _, editing in ui.isEditing = editing }
-        .onDisappear { ui.isEditing = false }
+        // A list that leaves the screen while the pointer is on it never reports the hover ending.
+        .onChange(of: panelRaw) { _, _ in vm.setScrollGestureSuppression(false, token: scrollGestureToken) }
+        .onDisappear {
+            ui.isEditing = false
+            vm.setScrollGestureSuppression(false, token: scrollGestureToken)
+        }
     }
 
     // MARK: Clock
@@ -158,6 +164,8 @@ struct NotchClockView: View {
                 }
             }
             .hidingScrollEdgeBlur()
+            // Scrolling the list must not count as the swipe that closes the notch.
+            .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
             if isAddingZone { zonePicker } else {
                 smallButton("Add city", symbol: "plus") { withAnimation(spring) { isAddingZone = true } }
             }
@@ -240,6 +248,7 @@ struct NotchClockView: View {
                     }
                 }
                 .hidingScrollEdgeBlur()
+                .onHover { vm.setScrollGestureSuppression($0, token: scrollGestureToken) }
                 smallButton("New alarm", symbol: "plus") {
                     let now = Calendar.current.dateComponents([.hour, .minute], from: Date().addingTimeInterval(3600))
                     withAnimation(spring) { draft = NotchAlarm(hour: now.hour ?? 7, minute: 0) }
