@@ -24,9 +24,9 @@ public struct CompanionView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("I heard you, but no Claude session was listening.").font(.system(size: 12, weight: .semibold))
                     Text("“\(lost.prefix(90))”").font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.7)).lineLimit(2)
-                    HStack(spacing: 14) {
-                        Button("Resend") { model.resendDropped() }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
-                        Button("Dismiss") { model.dismissDropped() }.buttonStyle(.plain).font(.system(size: 12))
+                    HStack(spacing: 12) {
+                        Button("Resend") { model.resendDropped() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
+                        Button("Dismiss") { model.dismissDropped() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12))
                     }
                 }
                 .foregroundStyle(NovaTheme.text)
@@ -439,7 +439,7 @@ struct ExpandedPanel: View {
             deviceMenu("mic", model.devices.inputs) { model.use(input: $0) }
             deviceMenu("speaker.wave.2", model.devices.outputs) { model.use(output: $0) }
             Spacer()
-            Button("Settings", action: onOpenSettings).buttonStyle(.plain).font(.system(size: 12)).fixedSize()
+            Button("Settings", action: onOpenSettings).buttonStyle(NovaTextButtonStyle()).font(.system(size: 12)).fixedSize()
         }
         .font(.system(size: 12))
     }
@@ -457,7 +457,7 @@ struct NowTab: View {
                 Text(pet.face).font(.system(size: 13, design: .monospaced)).foregroundStyle(NovaTheme.aqua)
                 Text(pet.label).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Spacer()
-                Text("Routing: \(activity.taskFirstRouting)").font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6)).fixedSize()
+                Text("Routing: \(activity.taskFirstRouting)").font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary).fixedSize()
                     .help("Task-first routing, from ~/.claude/task-first-workflow.state")
             }
             if !activity.plan.isEmpty {
@@ -467,7 +467,7 @@ struct NowTab: View {
                         Image(systemName: step.status == .completed ? "checkmark.circle.fill" : step.status == .inProgress ? "circle.dotted" : "circle")
                             .foregroundStyle(step.status == .pending ? NovaTheme.text.opacity(0.4) : NovaTheme.aqua)
                         Text(step.content).font(.system(size: 12)).lineLimit(1)
-                            .foregroundStyle(step.status == .completed ? NovaTheme.text.opacity(0.55) : NovaTheme.text)
+                            .foregroundStyle(step.status == .completed ? NovaTheme.textSecondary : NovaTheme.text)
                     }
                 }
             }
@@ -478,7 +478,7 @@ struct NowTab: View {
                         Image(systemName: tool.status == .running ? "circle.dotted" : tool.status == .ok ? "checkmark.circle" : "xmark.octagon")
                             .foregroundStyle(tool.status == .failed ? NovaTheme.failure : NovaTheme.aqua)
                         Text(tool.name).font(.system(size: 12, weight: .medium))
-                        Text(tool.summary).font(.system(size: 12)).foregroundStyle(NovaTheme.text.opacity(0.6)).lineLimit(1)
+                        Text(tool.summary).font(.system(size: 12)).foregroundStyle(NovaTheme.textSecondary).lineLimit(1)
                     }
                 }
             }
@@ -492,12 +492,12 @@ struct NowTab: View {
             VoiceHealthSection(model: model)
             Text("Skills in use").font(.system(size: 12, weight: .semibold))
             if activity.skills.isEmpty {
-                Text("No skills used yet in what Nova has read.").font(.system(size: 12)).foregroundStyle(NovaTheme.text.opacity(0.5))
+                Text("No skills used yet in what Nova has read.").font(.system(size: 12)).foregroundStyle(NovaTheme.textSecondary)
             }
             ForEach(activity.skills.suffix(6).reversed()) { skill in
                 HStack(spacing: 8) {
                     Text(skill.isDone ? "done" : "active").font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(skill.isDone ? NovaTheme.text.opacity(0.5) : NovaTheme.aqua)
+                        .foregroundStyle(skill.isDone ? NovaTheme.textSecondary : NovaTheme.aqua)
                     Text(skill.name).font(.system(size: 12)).lineLimit(1)
                 }
             }
@@ -524,7 +524,7 @@ struct ChangesTab: View {
                     ForEach(GitChangesMonitor.Mode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
-                Button { Task { await git.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await git.refresh() } } label: { Image(systemName: "arrow.clockwise").novaIconTarget() }
                     .buttonStyle(.plain).help("Rescan").accessibilityLabel("Rescan")
             }
             if git.worktrees.count > 1 {
@@ -541,12 +541,12 @@ struct ChangesTab: View {
                 .menuStyle(.borderlessButton).fixedSize()
                 .help("Compare inside another worktree of this repo")
             }
-            if let note = git.note { Text(note).font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6)) }
+            if let note = git.note { Text(note).font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary) }
             if let error = git.error { Text(error).font(.system(size: 11)).foregroundStyle(NovaTheme.failure) }
             if git.files.isEmpty && git.error == nil {
-                Text(git.isScanning ? "Checking git… If macOS asks to allow Nova into this folder, answer that first." : git.root == nil ? "Waiting for a session folder." : git.repo == nil ? "No git repository here." : "No changes.").font(.system(size: 12)).foregroundStyle(NovaTheme.text.opacity(0.5))
+                Text(git.isScanning ? "Checking git… If macOS asks to allow Nova into this folder, answer that first." : git.root == nil ? "Waiting for a session folder." : git.repo == nil ? "No git repository here." : "No changes.").font(.system(size: 12)).foregroundStyle(NovaTheme.textSecondary)
             } else {
-                Text("\(git.files.count) file\(git.files.count == 1 ? "" : "s") changed").font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6))
+                Text("\(git.files.count) file\(git.files.count == 1 ? "" : "s") changed").font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(git.files) { file in
@@ -570,7 +570,7 @@ struct ChangesTab: View {
                             ForEach(git.diff) { line in
                                 Text(line.text.isEmpty ? " " : line.text)
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(line.kind == .hunk ? NovaTheme.text.opacity(0.5) : NovaTheme.text)
+                                    .foregroundStyle(line.kind == .hunk ? NovaTheme.textSecondary : NovaTheme.text)
                                     .padding(.horizontal, 6)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(background(for: line.kind))
@@ -610,31 +610,30 @@ struct TalkTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if model.conversation.lines.isEmpty {
-                Text("Nothing said yet in this run of Nova.").font(.system(size: 12)).foregroundStyle(NovaTheme.text.opacity(0.5))
+                Text("Nothing said yet in this run of Nova.").font(.system(size: 12)).foregroundStyle(NovaTheme.textSecondary)
             }
             ForEach(model.conversation.lines.suffix(8)) { line in
-                HStack(alignment: .top, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
                     Text(line.speaker == .user ? "You" : line.speaker == .nova ? "Nova" : "Claude").font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(line.speaker == .user ? NovaTheme.aqua : line.speaker == .nova ? NovaTheme.aquaDim : NovaTheme.text)
+                        .frame(width: NovaTheme.speakerLabelWidth, alignment: .leading)
                     Text(line.text).font(.system(size: 12)).lineLimit(3)
                 }
             }
             if !model.conversation.lines.isEmpty {
                 Button("Clear conversation") { model.conversation.clear() }
-                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6))
+                    .buttonStyle(NovaTextButtonStyle()).font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary)
             }
             if model.memory.isAvailable { MemorySection(model: model, memory: model.memory) }
             TextField("Type to Claude…", text: $model.draft)
-                .textFieldStyle(.plain)
                 .font(.system(size: 13))
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.18)))
+                .novaField()
                 .onSubmit {
                     model.send(model.draft)
                     model.draft = ""
                 }
                 .accessibilityLabel("Message to the focused Claude session")
-            if let status = model.status { Text(status).font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6)) }
+            if let status = model.status { Text(status).font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary) }
         }
     }
 }
@@ -658,7 +657,7 @@ struct RunTab: View {
                 }
                 .labelsHidden().fixedSize()
                 if session.isRunning {
-                    Button("Stop") { session.stop() }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.failure)
+                    Button("Stop") { session.stop() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.failure)
                 }
             }
             if session.claudeBinary == nil {
@@ -668,13 +667,13 @@ struct RunTab: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if session.lines.isEmpty {
                         Text("Start a Claude session that Nova runs itself. Its permission requests come to you here as approval dialogs. It runs without your personal hooks and plugins.")
-                            .font(.system(size: 12)).foregroundStyle(NovaTheme.text.opacity(0.55))
+                            .font(.system(size: 12)).foregroundStyle(NovaTheme.textSecondary)
                     }
                     ForEach(session.lines.suffix(40)) { line in
-                        HStack(alignment: .top, spacing: 6) {
-                            Text(label(line.kind)).font(.system(size: 11, weight: .semibold)).foregroundStyle(color(line.kind)).frame(width: 46, alignment: .leading)
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(label(line.kind)).font(.system(size: 11, weight: .semibold)).foregroundStyle(color(line.kind)).frame(width: NovaTheme.speakerLabelWidth, alignment: .leading)
                             Text(line.text).font(.system(size: 12, design: line.kind == .tool ? .monospaced : .default)).lineLimit(line.kind == .claude ? 6 : 2)
-                                .foregroundStyle(line.kind == .note ? NovaTheme.text.opacity(0.6) : NovaTheme.text)
+                                .foregroundStyle(line.kind == .note ? NovaTheme.textSecondary : NovaTheme.text)
                         }
                     }
                 }
@@ -685,14 +684,13 @@ struct RunTab: View {
                 HStack {
                     Text("Waiting for your approval (\(session.pending.count))").font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
                     Spacer()
-                    Button("Review…") { model.managedNeedsReview() }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold))
+                    Button("Review…") { model.managedNeedsReview() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12, weight: .semibold))
                 }
             }
             HStack(spacing: 8) {
                 TextField(session.folder == nil ? "Choose a folder first" : (session.sessionID == nil ? "Ask Claude to…" : "Reply to Claude…"), text: $model.runDraft)
-                    .textFieldStyle(.plain).font(.system(size: 13))
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.18)))
+                    .font(.system(size: 13))
+                    .novaField()
                     .disabled(session.folder == nil || session.isRunning)
                     .onSubmit {
                         session.send(model.runDraft)
@@ -702,7 +700,7 @@ struct RunTab: View {
                 if session.isRunning { ProgressView().controlSize(.small) }
             }
             if session.totalCost > 0 {
-                Text(String(format: "This session so far: $%.3f", session.totalCost)).font(.system(size: 10)).foregroundStyle(NovaTheme.text.opacity(0.5))
+                Text(String(format: "This session so far: $%.3f", session.totalCost)).font(.system(size: 10)).foregroundStyle(NovaTheme.textSecondary)
             }
         }
     }
@@ -736,7 +734,7 @@ struct EngineSection: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Voice engine").font(.system(size: 12, weight: .semibold))
-                if let v = status.version { Text("v\(v)").font(.system(size: 10)).foregroundStyle(NovaTheme.text.opacity(0.5)) }
+                if let v = status.version { Text("v\(v)").font(.system(size: 10)).foregroundStyle(NovaTheme.textSecondary) }
                 Spacer()
                 if let d = status.delivery {
                     Text(d.capitalized + (status.intensity.map { String(format: " %.0f%%", $0 * 100) } ?? ""))
@@ -754,7 +752,7 @@ struct EngineSection: View {
             }
             .font(.system(size: 11)).lineLimit(1)
             if let heard = status.recentlyHeard.last {
-                Text("Heard: \(heard)").font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6)).lineLimit(2)
+                Text("Heard: \(heard)").font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary).lineLimit(2)
             }
         }
     }
@@ -772,14 +770,14 @@ struct ProgressSection: View {
     var milestones: [Milestone]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("Progress").font(.system(size: 12, weight: .semibold))
             ForEach(milestones.suffix(5).reversed()) { m in
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: icon(m.kind)).foregroundStyle(color(m.kind)).frame(width: 14)
                     Text(m.text).font(.system(size: 12)).lineLimit(2)
                     Spacer(minLength: 4)
-                    Text(EngineSection.ago(m.at)).font(.system(size: 10)).foregroundStyle(NovaTheme.text.opacity(0.45)).fixedSize()
+                    Text(EngineSection.ago(m.at)).font(.system(size: 10)).foregroundStyle(NovaTheme.textSecondary).fixedSize()
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -817,13 +815,13 @@ struct TimingSection: View {
             HStack {
                 Text("Conversation timing").font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Text("\(summary.turns) turns · typical / slowest 10%").font(.system(size: 10)).foregroundStyle(NovaTheme.text.opacity(0.5))
+                Text("\(summary.turns) turns · typical / slowest 10%").font(.system(size: 10)).foregroundStyle(NovaTheme.textSecondary)
             }
             row("After you stop talking", summary.endOfTurn)
             row("Until Claude gets it", summary.delivery)
             row("Until Claude replies", summary.reply)
-            row("   running tools", summary.tools)
-            row("   thinking", summary.model)
+            row("running tools", summary.tools, isPart: true)
+            row("thinking", summary.model, isPart: true)
             row("Until you hear it", summary.firstAudio)
             if let learned {
                 HStack {
@@ -836,13 +834,15 @@ struct TimingSection: View {
         .font(.system(size: 11))
     }
 
-    @ViewBuilder private func row(_ label: String, _ stat: TurnSummary.Stat?) -> some View {
+    /// `isPart`: a share of the row above it (tools and thinking inside "Until Claude replies"), set in by 12 pt.
+    @ViewBuilder private func row(_ label: String, _ stat: TurnSummary.Stat?, isPart: Bool = false) -> some View {
         if let stat {
             HStack {
-                Text(label).foregroundStyle(NovaTheme.text.opacity(0.75))
+                Text(label).foregroundStyle(NovaTheme.textSecondary)
                 Spacer()
                 Text("\(Self.seconds(stat.median)) / \(Self.seconds(stat.p90))").monospacedDigit()
             }
+            .padding(.leading, isPart ? 12 : 0)
         }
     }
 
@@ -854,28 +854,29 @@ struct TasksSection: View {
     @ObservedObject var memory: PersonalMemory
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Your tasks").font(.system(size: 12, weight: .semibold))
                 Spacer()
                 if memory.onHoldCount > 0 {
-                    Text("\(memory.onHoldCount) on hold").font(.system(size: 10)).foregroundStyle(NovaTheme.text.opacity(0.5))
+                    Text("\(memory.onHoldCount) on hold").font(.system(size: 10)).foregroundStyle(NovaTheme.textSecondary)
                         .help("Parked tasks stay out of the way until you ask about them by name.")
                 }
             }
             ForEach(memory.visibleTasks.prefix(4)) { task in
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(task.stateLabel)
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill(color(task.state).opacity(0.22)))
-                            .foregroundStyle(color(task.state))
-                            .fixedSize()
+                HStack(alignment: .top, spacing: 8) {
+                    Text(task.stateLabel)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(color(task.state).opacity(0.22)))
+                        .foregroundStyle(color(task.state))
+                        .fixedSize()
+                    // The blocker sits under the title it belongs to, on the same leading edge.
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(task.title).font(.system(size: 12)).lineLimit(2)
-                    }
-                    if !task.blocker.isEmpty {
-                        Text(task.blocker).font(.system(size: 10)).foregroundStyle(NovaTheme.text.opacity(0.5)).lineLimit(1).padding(.leading, 4)
+                        if !task.blocker.isEmpty {
+                            Text(task.blocker).font(.system(size: 10)).foregroundStyle(NovaTheme.textSecondary).lineLimit(1)
+                        }
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -902,13 +903,13 @@ struct CompletionOffer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Tests passed for “\(title)”. Mark it done?").font(.system(size: 12, weight: .semibold))
-            Text("Proof: \(evidence)").font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6)).lineLimit(2)
-            HStack(spacing: 14) {
-                Button("Mark done") { model.acceptCompletion() }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
-                Button("Not yet") { model.dismissCompletion() }.buttonStyle(.plain).font(.system(size: 12))
+            Text("Proof: \(evidence)").font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary).lineLimit(2)
+            HStack(spacing: 12) {
+                Button("Mark done") { model.acceptCompletion() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
+                Button("Not yet") { model.dismissCompletion() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12))
             }
         }
-        .padding(10)
+        .padding(12)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.18)))
     }
 }
@@ -920,45 +921,43 @@ struct MemorySection: View {
     @ObservedObject var memory: PersonalMemory
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Nova remembers").font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Text("\(memory.notes.count) notes · this Mac only").font(.system(size: 10)).foregroundStyle(NovaTheme.text.opacity(0.5))
+                Text("\(memory.notes.count) notes · this Mac only").font(.system(size: 10)).foregroundStyle(NovaTheme.textSecondary)
             }
             ForEach(memory.notes.suffix(4).reversed()) { note in
                 if model.editingNoteID == note.id {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         TextField("Correct this note", text: $model.editDraft)
-                            .textFieldStyle(.plain).font(.system(size: 12))
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
+                            .font(.system(size: 12))
+                            .novaField()
                             .onSubmit { save(note) }
-                        Button("Save") { save(note) }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold))
-                        Button("Cancel") { model.editingNoteID = nil }.buttonStyle(.plain).font(.system(size: 11))
+                        Button("Save") { save(note) }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 11, weight: .semibold))
+                        Button("Cancel") { model.editingNoteID = nil }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 11))
                     }
                 } else {
-                    HStack(alignment: .top, spacing: 6) {
+                    HStack(alignment: .top, spacing: 8) {
                         Text(note.text).font(.system(size: 12)).lineLimit(2)
                         Spacer(minLength: 4)
-                        Button { model.editDraft = note.text; model.editingNoteID = note.id } label: { Image(systemName: "pencil") }
+                        Button { model.editDraft = note.text; model.editingNoteID = note.id } label: { Image(systemName: "pencil").novaIconTarget() }
                             .buttonStyle(.plain).help("Correct").accessibilityLabel("Correct this note")
-                        Button { Task { await memory.forget(note) } } label: { Image(systemName: "trash") }
+                        Button { Task { await memory.forget(note) } } label: { Image(systemName: "trash").novaIconTarget() }
                             .buttonStyle(.plain).help("Forget (undo within 24 hours)").accessibilityLabel("Forget this note")
                     }
                 }
             }
             if let gone = memory.lastForgotten {
                 HStack {
-                    Text("Forgot “\(gone.text.prefix(40))”").font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6)).lineLimit(1)
+                    Text("Forgot “\(gone.text.prefix(40))”").font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary).lineLimit(1)
                     Spacer()
-                    Button("Undo") { Task { await memory.undoForget() } }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold))
+                    Button("Undo") { Task { await memory.undoForget() } }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 11, weight: .semibold))
                 }
             }
             TextField("Remember something about you…", text: $model.memoryDraft)
-                .textFieldStyle(.plain).font(.system(size: 12))
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
+                .font(.system(size: 12))
+                .novaField()
                 .onSubmit {
                     let text = model.memoryDraft
                     model.memoryDraft = ""
@@ -985,11 +984,11 @@ struct VoiceHealthSection: View {
                 Text("Voice health").font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Button(model.voiceHealth == nil ? "Check" : "Check again") { model.checkVoiceHealth() }
-                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
+                    .buttonStyle(NovaTextButtonStyle()).font(.system(size: 11, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
             }
             if let h = model.voiceHealth {
                 if let error = h.error {
-                    Text(error).font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.6))
+                    Text(error).font(.system(size: 11)).foregroundStyle(NovaTheme.textSecondary)
                 } else {
                     Text("\(h.delivered) of \(h.heard) heard lines reached Claude\(h.dropped.isEmpty ? "." : "; \(h.dropped.count) were dropped with nobody listening.")")
                         .font(.system(size: 11)).foregroundStyle(h.dropped.isEmpty ? NovaTheme.text : NovaTheme.failure)

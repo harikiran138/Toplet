@@ -138,6 +138,10 @@ public final class CompanionModel: ObservableObject {
         // Nova's own session finished a turn you spoke: say the answer.
         managed.$isRunning.removeDuplicates().dropFirst().filter { !$0 }
             .sink { [weak self] _ in DispatchQueue.main.async { self?.finishVoiceRun() } }.store(in: &bag)
+        // An approval was answered. Allowed: a run is going and ends in finishVoiceRun. Refused: nothing runs, so
+        // the spoken turn is closed here. (Hop first: @Published emits before the value is stored.)
+        managed.$pending.map(\.isEmpty).removeDuplicates().dropFirst().filter { $0 }.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.voiceApprovalAnswered() }.store(in: &bag)
         // Words routed to a session that never took them: offered with Resend instead of lost in silence.
         if !isReadOnly {
             self.events.attachedSessions = { [weak parlar] in Set(parlar?.sessions.compactMap(\.session) ?? []) }
@@ -228,11 +232,31 @@ public final class CompanionModel: ObservableObject {
         // happened, before the session list changed or the 10 s tick came round (NovaBench SPE-023).
         parlar.$phase.removeDuplicates().filter(\.isLive).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refocusIfNeeded() }.store(in: &bag)
-        // A slow tick for the rest: fold the details away after a quiet spell, retry a refocus.
+        start()
+    }
+
+    /// Starts the slow tick: fold the details away after a quiet spell, retry a refocus. Called at creation, and
+    /// again by a host that stopped this model and starts it once more.
+    public func start() {
+        guard housekeeper == nil else { return }
         housekeeper = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.housekeep() }
         }
     }
+
+    /// Nova was switched off: no timer may keep running, or the tick would go on moving voice focus
+    /// (`parlar ctl focus`) for a Nova that is off. The meter starts again by itself with the next conversation.
+    public func stop() {
+        housekeeper?.invalidate()
+        housekeeper = nil
+        stopMeter()
+        statusWork?.cancel()
+        statusWork = nil
+        if status != nil { status = nil }
+    }
+
+    /// True while any of the model's timers is scheduled. For tests.
+    var hasTimers: Bool { housekeeper != nil || meterTimer != nil }
 
     /// Marks that the person (or a tool) just used the panel, so it will not fold away yet.
     public func noteInteraction() { lastInteraction = Date() }
@@ -437,7 +461,7 @@ public final class CompanionModel: ObservableObject {
 
     var ownSessionFolder = CompanionModel.defaultOwnSessionFolder
 
-    /// Index into `managed.lines` where the current spoken turn began; nil when the run was not started by voice.
+    /// True from a spoken turn sent to Nova's own session until its reply is shown and spoken (or it is refused).
     private var isVoiceRunOpen = false
     /// The last line before a voice-started run, so its reply can be found after the capped list has rolled over.
     private var voiceRunAfter: UUID?
@@ -460,10 +484,16 @@ public final class CompanionModel: ObservableObject {
         // reach a project's files, its trusted settings or its MCP servers. A project session stays untouched.
         let folder = ownSessionFolder
         if let open = managed.folder, open.standardizedFileURL != folder.standardizedFileURL {
-            show(toast: "No Claude Code session took that, and Nova's Claude session is open on \(open.lastPathComponent), so Nova didn't send it there.", for: 6)
-            return
+            // A project session that is waiting for your approval is still in use: leave it alone and say so.
+            guard managed.pending.isEmpty else {
+                show(toast: "No Claude Code session took that, and Nova's Claude session is waiting for your approval in \(open.lastPathComponent), so Nova didn't send it there.", for: 6)
+                return
+            }
+            // An idle one is left behind: the voice turn goes to Nova's private folder, or one project opened
+            // once (by you in Run, or by Nova for new work) would refuse every later question until a restart.
+            NovaLog.voice.notice("leaving the idle project session for Nova's own folder to answer a spoken question")
         }
-        if managed.folder == nil {
+        if managed.folder?.standardizedFileURL != folder.standardizedFileURL {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             managed.use(folder: folder)
         }
@@ -489,6 +519,7 @@ public final class CompanionModel: ObservableObject {
     func finishVoiceRun() {
         guard isVoiceRunOpen else { return }
         guard managed.pending.isEmpty else { return } // the approval dialog is up; the resumed run ends here again
+        guard !managed.isRunning else { return } // an approval already resumed the turn; it ends here again
         isVoiceRunOpen = false
         let said = Self.lines(managed.lines, after: voiceRunAfter)
         voiceRunAfter = nil
@@ -502,6 +533,19 @@ public final class CompanionModel: ObservableObject {
         show(toast: reply, for: 15)
         Task { await parlar.speak(String(reply.prefix(500))) }
     }
+
+    /// The approval dialog for a spoken turn was closed. If nothing is running after it (Don't Allow, or nothing
+    /// could be allowed safely), no run will end to close the turn: close it here and say so, or the next reply
+    /// typed in the Run tab would be spoken aloud as if it answered your voice.
+    func voiceApprovalAnswered() {
+        guard isVoiceRunOpen, managed.pending.isEmpty, !managed.isRunning else { return }
+        isVoiceRunOpen = false
+        voiceRunAfter = nil
+        show(toast: "Claude's request wasn't allowed, so it stopped there.", for: 5)
+    }
+
+    /// True while a spoken turn in Nova's own session is waiting for its reply. For tests.
+    var hasOpenVoiceRun: Bool { isVoiceRunOpen }
 
     /// The lines that came after the marked one. A marker that is gone (no lines yet, or rolled off the capped list)
     /// means everything still held belongs to the run.
@@ -647,7 +691,6 @@ public final class CompanionModel: ObservableObject {
         }
     }
 
-    /// parlar's `style.json`, beside its config: what Nova learned from your reactions.
     /// The Mac the local tools act on; the self-tests swap in a fake.
     var mac: MacSystem = LiveMac()
     /// Nova's local sentences, keyed as parlar compares them.
@@ -661,8 +704,8 @@ public final class CompanionModel: ObservableObject {
         wireTimers()
         let apps = Array(mac.installedApps().keys)
         toolPhrases = ToolPhrase.sentences(apps: apps)
-        // Exact Mac commands (open Safari, volume 30) run without any model. Offline mode and the gate need the
-        // local brain, which Nova no longer runs by default (no Ollama): without it every turn goes to Claude.
+        // Exact Mac commands (open Safari, volume 30) run without any model. Offline mode and the gate need a
+        // brain, and there is none (nil since 2026-11-14, set by tests only): every other turn goes to Claude.
         let modes = brain == nil ? [] : Array(Self.modePhrases.keys)
         await parlar.setLocalSentences((Array(toolPhrases.keys) + modes).sorted(), file: localSentencesFile)
         guard let brain else {
@@ -676,8 +719,9 @@ public final class CompanionModel: ObservableObject {
         await parlar.setGate(ms: await brain.warm() ? Self.gateHoldMs : 0)
     }
 
-    /// The local second brain. Off (nil) since 2026-11-14: Nova no longer needs Ollama or any local model, and
-    /// Claude answers every turn. Exact Mac commands still run. The self-tests set a fake one to keep the code tested.
+    /// The brain seam. Nil by default since 2026-11-14: Nova runs no local model, and Claude (through the signed-in
+    /// `claude` tool) answers every turn. Exact Mac commands still run. Only the self-tests set one, a fake, so the
+    /// code behind the seam stays tested.
     var brain: SecondBrain?
 
     /// A turn no Claude session took: the second brain picks a safe Mac tool, or says it can't.
@@ -692,7 +736,7 @@ public final class CompanionModel: ObservableObject {
         }
         pendingApproval = nil // a question answers only the very next turn
         guard let brain else {
-            // No local brain and no Claude Code session took the turn: Nova asks Claude itself, on your account.
+            // No Claude Code session took the turn (and there is no brain): Nova asks Claude itself, on your account.
             askOwnSession(text)
             return
         }
@@ -878,6 +922,7 @@ public final class CompanionModel: ObservableObject {
         await parlar.speak(result.say)
     }
 
+    /// parlar's `style.json`, beside its config: what Nova learned from your reactions.
     public var stylePath: String { (parlarConfigPath as NSString).deletingLastPathComponent + "/style.json" }
 
     public var style: StyleProfile {
@@ -1153,8 +1198,23 @@ public final class CompanionModel: ObservableObject {
     public func send(_ text: String) {
         Task {
             let ok = await parlar.send(text: text)
-            status = ok ? "Sent to \(sessions.focused?.project ?? "the focused session")." : "Not sent: no session is listening."
+            show(status: ok ? "Sent to \(sessions.focused?.project ?? "the focused session")." : "Not sent: no session is listening.")
         }
+    }
+
+    /// How long "Sent to …" stays up. It is copied into every notch frame, so it must not outlive its moment.
+    var statusLifetime: TimeInterval = 6
+    private var statusWork: DispatchWorkItem?
+
+    /// Shows the composer's result line, and takes it down again after `statusLifetime`.
+    func show(status text: String) {
+        statusWork?.cancel()
+        status = text
+        let work = DispatchWorkItem { [weak self] in
+            if self?.status != nil { self?.status = nil }
+        }
+        statusWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + statusLifetime, execute: work)
     }
 
     public func focus(_ session: SessionManager.Session) {

@@ -222,10 +222,18 @@ struct ToolTests {
         try? FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         model.managed.use(folder: project)
         model.managed.setTrust(true)
+        // While that project session waits for your approval it is in use: the voice turn is refused.
+        model.managed.pending = [ManagedSession.Denial(id: "a", tool: "Bash", detail: "ls", rule: "Bash(ls)")]
         let before = model.managed.lines.count
         await model.answerWithBrain("delete the build folder")
         check(model.managed.folder == project && model.managed.lines.count == before && !model.managed.isRunning)
         check(model.toast?.contains("didn't send it there") == true)
+        // Idle, it is left behind: the turn runs in Nova's own folder, never in the project, and without its trust.
+        model.managed.pending = []
+        await model.answerWithBrain("what time is it")
+        check(model.managed.folder == model.ownSessionFolder && !model.managed.trustFolderConfig)
+        for _ in 0..<50 where model.managed.isRunning || model.hasOpenVoiceRun { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(!model.managed.isRunning && !model.hasOpenVoiceRun)
         // Back on Nova's own folder, trust switched on by hand is turned off before a voice turn.
         model.managed.use(folder: model.ownSessionFolder)
         model.managed.setTrust(true)

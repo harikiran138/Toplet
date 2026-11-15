@@ -11,7 +11,7 @@ public final class EventStore: @unchecked Sendable {
     func access(_ type: EKEntityType) async -> Bool {
         switch EKEventStore.authorizationStatus(for: type) {
         case .fullAccess, .authorized: return true
-        case .writeOnly: return type == .event ? false : false
+        case .writeOnly: return false // full access is needed to read, for events and reminders alike
         case .notDetermined:
             do {
                 return type == .event ? try await store.requestFullAccessToEvents() : try await store.requestFullAccessToReminders()

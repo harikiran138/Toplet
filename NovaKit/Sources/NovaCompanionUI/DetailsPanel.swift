@@ -13,14 +13,29 @@ public struct DetailsPanel: View {
     }
 
     public var body: some View {
+        Group {
+            // Two glass surfaces this close belong in one container, so Liquid Glass lights them as one group
+            // instead of each sampling the other.
+            if #available(macOS 26.0, *), model.settings.glassStyle == "liquid" {
+                GlassEffectContainer(spacing: 10) { surfaces }
+            } else {
+                surfaces
+            }
+        }
+        .padding(14) // room for the shadow
+        .fixedSize()
+        .environment(\.novaGlass, GlassConfig(isLiquid: model.settings.glassStyle == "liquid", tint: model.settings.glassTint))
+    }
+
+    private var surfaces: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let lost = model.droppedSpeech {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("I heard you, but no Claude session was listening.").font(.system(size: 12, weight: .semibold))
                     Text("“\(lost.prefix(90))”").font(.system(size: 11)).foregroundStyle(NovaTheme.text.opacity(0.7)).lineLimit(2)
-                    HStack(spacing: 14) {
-                        Button("Resend") { model.resendDropped() }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
-                        Button("Dismiss") { model.dismissDropped() }.buttonStyle(.plain).font(.system(size: 12))
+                    HStack(spacing: 12) {
+                        Button("Resend") { model.resendDropped() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12, weight: .semibold)).foregroundStyle(NovaTheme.aqua)
+                        Button("Dismiss") { model.dismissDropped() }.buttonStyle(NovaTextButtonStyle()).font(.system(size: 12))
                     }
                 }
                 .foregroundStyle(NovaTheme.text)
@@ -33,8 +48,5 @@ public struct DetailsPanel: View {
             ExpandedPanel(model: model, onOpenSettings: onOpenSettings)
                 .onAppear { model.refreshDevices() }
         }
-        .padding(14) // room for the shadow
-        .fixedSize()
-        .environment(\.novaGlass, GlassConfig(isLiquid: model.settings.glassStyle == "liquid", tint: model.settings.glassTint))
     }
 }

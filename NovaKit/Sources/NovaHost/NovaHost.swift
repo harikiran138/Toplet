@@ -78,6 +78,7 @@ public final class NovaHost {
         isRunning = true
         // The personality you chose last, as Nova.app restores it first.
         model.restorePersona()
+        model.start() // its slow tick again, after a stop() ended it
         parlar.start()
         // parlard keeps Nova's local sentences (open safari, volume 30) in memory only: send them now and every
         // five minutes, as Nova.app does, or those phrases just go to Claude.
@@ -101,6 +102,9 @@ public final class NovaHost {
         }.store(in: &bag)
         settings.$holdFnToTalk.sink { [weak self] _ in DispatchQueue.main.async { self?.updateFnMonitor() } }.store(in: &bag)
         permissions.$isAccessibilityTrusted.sink { [weak self] _ in DispatchQueue.main.async { self?.updateFnMonitor() } }.store(in: &bag)
+        // A custom parlar path typed in settings takes effect once the typing pauses, without restarting Nova.
+        settings.$parlarPath.removeDuplicates().dropFirst().debounce(for: .seconds(0.8), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in self?.parlar.relocate() }.store(in: &bag)
         // ⌃⌥Space shows or hides the details, as in Nova.app. Safe to register: the lock means Nova.app is not running.
         hotKey = NovaHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
             MainActor.assumeIsolated { self?.toggleDetails() }
@@ -119,11 +123,13 @@ public final class NovaHost {
         hotKey = nil
         detailsPanel?.orderOut(nil)
         detailsPanel = nil
+        if model.isExpanded { model.isExpanded = false }
         bag.removeAll()
         fnMonitors.forEach(NSEvent.removeMonitor)
         fnMonitors = []
         conversation.flush()
         managed.stop()
+        model.stop() // before parlar: its tick must not send one more `ctl focus`
         parlar.stop()
         emotion.stop()
         engine.stop()
@@ -147,13 +153,22 @@ public final class NovaHost {
     public func toggleDetails() {
         guard isRunning else { return }
         if isShowingDetails {
-            detailsPanel?.orderOut(nil)
+            closeDetails()
         } else {
             let panel = detailsPanel ?? DetailsWindow(content: DetailsPanel(model: model, onOpenSettings: { [weak self] in self?.onOpenSettings() }))
+            panel.onCancel = { [weak self] in self?.closeDetails() }
             detailsPanel = panel
-            model.isExpanded = true
+            if !model.isExpanded { model.isExpanded = true }
             panel.showUnderMenuBar()
+            updatePolling()
         }
+    }
+
+    /// Every way the details close (the shortcut, the notch button, Escape) ends here, so `isExpanded` is true only
+    /// while they show and parlard is polled slowly again once nobody is looking.
+    private func closeDetails() {
+        detailsPanel?.orderOut(nil)
+        if model.isExpanded { model.isExpanded = false }
         updatePolling()
     }
 
@@ -279,7 +294,7 @@ public final class NovaHost {
 }
 
 /// What the notch draws, field for field what Nova.app's socket sent (`v` 1), so the notch decodes the
-/// built-in Nova and the old app the same way. `toast` (the pill's notice, such as an offline answer with its code)
+/// built-in Nova and the old app the same way. `toast` (the pill's notice, such as Claude's spoken answer)
 /// is left out while there is none, so frames stay readable by notches that predate it.
 public struct LiveFrame: Encodable, Equatable {
     public var v = 1
@@ -367,6 +382,8 @@ public final class NovaLock {
 /// app active. It sizes itself to the details.
 final class DetailsWindow: NSPanel {
     override var canBecomeKey: Bool { true }
+    /// Escape was pressed. The host closes the panel, so its own bookkeeping runs too.
+    var onCancel: () -> Void = {}
 
     init<Content: View>(content: Content) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 480, height: 400), styleMask: [.borderless, .nonactivatingPanel],
@@ -391,7 +408,7 @@ final class DetailsWindow: NSPanel {
         orderFrontRegardless()
     }
 
-    override func cancelOperation(_ sender: Any?) { orderOut(nil) } // Escape closes it
+    override func cancelOperation(_ sender: Any?) { onCancel() } // Escape closes it, through the host
 }
 
 /// Buttons in the details take the first click even though the panel is usually not key.

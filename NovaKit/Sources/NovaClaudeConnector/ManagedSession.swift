@@ -124,8 +124,6 @@ public final class ManagedSession: ObservableObject {
         claudeBinary = ClaudeLocator.locate()
     }
 
-    public var canStart: Bool { folder != nil && claudeBinary != nil && !isRunning }
-
     public func use(folder: URL) {
         guard folder != self.folder else { return }
         stop()
@@ -205,8 +203,24 @@ public final class ManagedSession: ObservableObject {
         guard !granted.isEmpty else { return }
         var prompt = "The user approved these tool calls you were refused: " + granted.map { "\($0.tool) \($0.detail)" }.joined(separator: "; ") + ". Please retry exactly those and continue the task."
         if !refused.isEmpty { prompt += " These were not approved because they cannot be allowed narrowly; do them another way or ask: " + refused.map(\.detail).joined(separator: "; ") }
-        run(prompt: prompt, allowed: granted.compactMap(\.rule))
+        let rules = granted.compactMap(\.rule)
+        // The requests are shown when the `result` line is read, a moment before the process exits. An Allow given
+        // in that moment waits for the exit and is carried out then (see `finished`), never dropped.
+        if isRunning {
+            approvedWhileExiting = ApprovedTurn(prompt: prompt, allowed: rules, denials: all.count)
+            return
+        }
+        run(prompt: prompt, allowed: rules)
     }
+
+    /// An approval given while the process that asked was still exiting: the turn to start once it has.
+    struct ApprovedTurn: Equatable {
+        var prompt: String
+        var allowed: [String]
+        /// How many calls the exiting run was refused, for its metrics line (`pending` is already empty).
+        var denials: Int
+    }
+    private(set) var approvedWhileExiting: ApprovedTurn?
 
     /// Reads the folder's `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`:
     /// hooks, pre-approved permissions, MCP servers, every other non-safe key, and a fingerprint.
@@ -256,6 +270,7 @@ public final class ManagedSession: ObservableObject {
             DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
         }
         process = nil
+        approvedWhileExiting = nil // stopping also cancels an approval that was waiting for the exit
         isRunning = false
         tally = nil // a run you stopped has no result line; it is not recorded
     }
@@ -266,9 +281,16 @@ public final class ManagedSession: ObservableObject {
     // MARK: Running claude
 
     private func run(prompt: String, allowed: [String]) {
-        guard let folder, let claude = claudeBinary, !isRunning else {
+        guard !isRunning else { return }
+        start(prompt: prompt, allowed: allowed)
+    }
+
+    /// Starts one `claude` process for this turn. Returns whether it started; a failure is shown as an error line.
+    @discardableResult
+    private func start(prompt: String, allowed: [String]) -> Bool {
+        guard let folder, let claude = claudeBinary else {
             if claudeBinary == nil { error("Claude Code was not found. Install it, or check ~/.local/bin/claude.") }
-            return
+            return false
         }
         // Trust covers the settings as you saw them. If they changed since, stop trusting them.
         if trustFolderConfig {
@@ -312,7 +334,7 @@ public final class ManagedSession: ObservableObject {
         do {
             try p.run()
             process = p
-            isRunning = true
+            if !isRunning { isRunning = true }
             heardSinceStart = false
             tally = RunTally(startedAt: Date())
             // One reader, in order, to the end of the pipe. The old handler pair could drop the
@@ -332,8 +354,10 @@ public final class ManagedSession: ObservableObject {
                 guard let self, let p, p === self.process, p.isRunning, !self.heardSinceStart else { return }
                 self.note("Still waiting for Claude Code. If macOS is showing a permission prompt (files, keychain), answer it.")
             }
+            return true
         } catch {
             self.error("Could not start Claude Code: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -351,16 +375,22 @@ public final class ManagedSession: ObservableObject {
     }
 
     func finished(status: Int32, stderr: String = "", at now: Date = Date()) {
-        isRunning = false
         process = nil
+        let approved = approvedWhileExiting
+        approvedWhileExiting = nil
         if let t = tally {
             tally = nil
             metrics?.append(RunRecord.of(startedAt: t.startedAt, endedAt: now, model: t.model.isEmpty ? model : t.model,
-                                         cost: t.cost, stats: t.stats, toolCalls: t.toolCalls, denials: pending.count, exitStatus: status))
+                                         cost: t.cost, stats: t.stats, toolCalls: t.toolCalls,
+                                         denials: pending.count + (approved?.denials ?? 0), exitStatus: status))
         }
         if status != 0 && status != 15 {
             error("Claude Code stopped with exit code \(status)." + (stderr.isEmpty ? "" : " " + stderr))
         }
+        // You already allowed what this run asked for: the same turn carries on, so no end is reported in between
+        // and `isRunning` stays true. If the next process cannot start, the turn ends here after all.
+        if let approved, start(prompt: approved.prompt, allowed: approved.allowed) { return }
+        isRunning = false
         onRunEnded(RunEnd(status: status, sessionID: sessionID, lastText: lastClaudeText, denials: pending))
     }
 

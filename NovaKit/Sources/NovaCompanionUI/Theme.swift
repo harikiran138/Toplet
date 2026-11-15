@@ -10,6 +10,13 @@ public enum NovaTheme {
     public static let glassTop = Color(red: 0.09, green: 0.42, blue: 0.45)
     public static let glassBottom = Color(red: 0.06, green: 0.31, blue: 0.35)
     public static let text = Color.white.opacity(0.88)
+    /// Small secondary text (10 to 12 pt: counts, hints, times). Dimmer than `text` but still readable on the
+    /// teal glass; the 0.45 to 0.6 opacities it replaces were under 3:1.
+    public static let textSecondary = Color.white.opacity(0.75)
+    /// One column for the speaker's name in both transcripts (Talk and Run), so their text lines up.
+    static let speakerLabelWidth: CGFloat = 48
+    /// The smallest pointer target for a button that is only a word or a glyph.
+    static let minTarget: CGFloat = 24
     public static let failure = Color(red: 1.0, green: 0.45, blue: 0.42)
 
     /// The accent shifts a little with the voice engine's mood; teal stays the base.
@@ -20,6 +27,31 @@ public enum NovaTheme {
         case "excited", "happy", "warm", "playful": return Color(red: 0.30, green: 0.95, blue: 0.80 - shift * 0.3)
         default: return aqua
         }
+    }
+}
+
+/// A button that is only words: drawn like a plain button, but at least `minTarget` tall and clickable over
+/// its whole frame, not just the 15 pt of its letters.
+struct NovaTextButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minHeight: NovaTheme.minTarget)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+extension View {
+    /// The one look for Nova's text fields: same padding, same corner, same fill.
+    func novaField() -> some View {
+        textFieldStyle(.plain)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
+    }
+
+    /// A glyph-only button's label: a `minTarget` square that takes the click anywhere inside it.
+    func novaIconTarget() -> some View {
+        frame(width: NovaTheme.minTarget, height: NovaTheme.minTarget).contentShape(Rectangle())
     }
 }
 

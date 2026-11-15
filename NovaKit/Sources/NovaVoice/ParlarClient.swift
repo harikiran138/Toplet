@@ -42,7 +42,7 @@ public final class ParlarClient: ObservableObject {
 
     private var watch: Process?
     private var buffer = Data()
-    private var backoff = Backoff()
+    private(set) var backoff = Backoff()
     private var watchStartedAt = Date()
     private var reconnectTimer: Timer?
     private var watchGeneration = 0
@@ -51,6 +51,12 @@ public final class ParlarClient: ObservableObject {
     private var pollTimer: Timer?
     private var pollInterval: TimeInterval = 2
     private var isStopping = false
+    private var isStarted = false
+    /// Finds parlar's binary. Replaced in tests, which must never find (and start) the real one.
+    var locate: (String?) -> URL? = { ParlarLocator.locate(override: $0) }
+    /// True while a retry of the watch is scheduled. For tests.
+    var isRetryScheduled: Bool { reconnectTimer?.isValid == true }
+    var isWatching: Bool { watch?.isRunning == true }
     private var lastLevelsAt = Date.distantPast
     private let pathOverride: () -> String?
     /// Replaces the `parlar ctl` call. For tests only.
@@ -63,18 +69,28 @@ public final class ParlarClient: ObservableObject {
         self.pathOverride = pathOverride
     }
 
+    /// Starts following parlard. With no parlar on this Mac it says so and keeps looking (see `startWatch`), so
+    /// installing parlar or setting its path later is picked up without switching Nova off and on.
     public func start() {
         isStopping = false
-        binary = ParlarLocator.locate(override: pathOverride())
-        guard binary != nil else {
-            phase = .unavailable
-            notice = "parlar was not found. Install it, or set its path in Nova settings."
-            NovaLog.voice.error("parlar binary not found")
-            return
-        }
+        isStarted = true
+        backoff = Backoff()
         startWatch()
-        Task { await refreshState() }
-        schedulePolling()
+    }
+
+    /// Looks for parlar again now: call it when the custom path setting changes. A new location replaces the
+    /// running watch; the same location changes nothing. Does nothing before `start()` or after `stop()`.
+    public func relocate() {
+        guard isStarted, !isStopping else { return }
+        guard locate(pathOverride()) != binary else { return }
+        watchGeneration += 1 // whatever the old watch still reports is ignored
+        if let watch, watch.isRunning { watch.terminate() }
+        watch = nil
+        buffer = Data()
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
+        backoff = Backoff()
+        startWatch()
     }
 
     /// Focus changes send no event, so sessions are polled: every 2 s while the companion is on
@@ -95,6 +111,8 @@ public final class ParlarClient: ObservableObject {
 
     public func stop() {
         isStopping = true
+        isStarted = false
+        watchGeneration += 1 // the stopped watch's exit must not end a watch started right after
         pollTimer?.invalidate()
         pollTimer = nil
         reconnectTimer?.invalidate()
@@ -229,8 +247,23 @@ public final class ParlarClient: ObservableObject {
 
     // MARK: - Watch stream
 
+    /// Starts `parlar ctl watch`. parlar is looked up again on every attempt: it may have been installed, moved
+    /// or given a custom path since the last one, and a stale path would fail the same way forever.
     private func startWatch() {
-        guard let binary, watch?.isRunning != true else { return }
+        guard watch?.isRunning != true else { return }
+        let found = locate(pathOverride())
+        if binary != found { binary = found }
+        // Set before anything can fail, so a failed attempt counts as a connection that did not last.
+        watchStartedAt = Date()
+        guard let binary else {
+            let text = "parlar was not found. Install it, or set its path in Nova settings."
+            if notice != text {
+                notice = text
+                NovaLog.voice.error("parlar binary not found")
+            }
+            watchEnded()
+            return
+        }
         let process = Process()
         process.executableURL = binary
         process.arguments = ["ctl", "watch"]
@@ -240,7 +273,6 @@ public final class ParlarClient: ObservableObject {
         do {
             try process.run()
             watch = process
-            watchStartedAt = Date()
             watchGeneration += 1
             let mine = watchGeneration
             NovaLog.voice.info("watching parlard")
@@ -255,15 +287,17 @@ public final class ParlarClient: ObservableObject {
                     }
                 }
             }
+            Task { await refreshState() }
+            if pollTimer == nil { schedulePolling() }
         } catch {
             NovaLog.voice.error("could not start parlar ctl watch: \(error.localizedDescription, privacy: .public)")
             watchEnded()
         }
     }
 
-    /// parlard stopped or restarted: show it, and reconnect with backoff (1 s up to 10 s). The
-    /// wait resets only after a connection that lasted, so a daemon that sends one line and dies
-    /// is not retried every second forever.
+    /// parlard stopped or restarted, or the watch could not start (parlar missing or moved): show it, and try
+    /// again with backoff (1 s up to 10 s). The wait resets only after a connection that lasted, so a daemon that
+    /// sends one line and dies, or a binary that will not launch, is not retried every second forever.
     private func watchEnded() {
         watch = nil
         buffer = Data()

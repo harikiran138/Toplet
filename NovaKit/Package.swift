@@ -36,7 +36,8 @@ let package = Package(
         .target(name: "NovaActivityMonitor", dependencies: ["NovaCore", "NovaClaudeConnector"]),
         // Native Mac tools (apps, Shortcuts, volume, clipboard) under Nova's own permissions, each with a tier.
         .target(name: "NovaTools", dependencies: ["NovaCore"]),
-        // The local second brain: Ollama router and argument filler for when Claude isn't there.
+        // The brain seam (router and argument filler). Nil by default since 2026-11-14: Nova runs no local model
+        // and no Ollama; the self-tests exercise it with fake models.
         .target(name: "NovaBrain", dependencies: ["NovaCore", "NovaTools"]),
         .target(
             name: "NovaCompanionUI",
@@ -53,12 +54,12 @@ let package = Package(
                 "NovaSessionManager", "NovaActivityMonitor", "NovaCompanionUI", "NovaSettings", "NovaPermissions",
             ]
         ),
-        // Read-only command-line checks (--probe, --turn-report, --brain, ...) that Nova.app used to carry.
+        // Read-only command-line checks (--probe, --turn-report, ...) that Nova.app used to carry.
         .executableTarget(
             name: "NovaCLI",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools", "NovaBrain",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools",
             ]
         ),
         // Run with `swift run NovaSelfTest` (see the file's header for why it is not a test target).

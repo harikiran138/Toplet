@@ -9,19 +9,11 @@ import NovaVoice
 /// - Observed: a Claude Code session the person started. Nova reads its transcript and, through
 ///   parlar, can give it voice focus and deliver spoken or typed words to it, because parlar is
 ///   attached to it. Nova cannot approve its permission prompts or stop its tools.
-/// - Managed: a session Nova would start itself through Claude Code's headless mode. Not built yet.
+///
+/// A session Nova starts itself is not listed here: that is `ManagedSession`, shown in the Run tab.
 @MainActor
 public final class SessionManager: ObservableObject {
-    public enum Mode: String, Sendable { case observed, managed }
-
-    public struct Capabilities: OptionSet, Sendable {
-        public let rawValue: Int
-        public init(rawValue: Int) { self.rawValue = rawValue }
-        public static let readActivity = Capabilities(rawValue: 1 << 0)
-        public static let voiceFocus = Capabilities(rawValue: 1 << 1)
-        public static let sendWords = Capabilities(rawValue: 1 << 2)
-        public static let approvePermissions = Capabilities(rawValue: 1 << 3)
-    }
+    public enum Mode: String, Sendable { case observed }
 
     public struct Session: Identifiable, Equatable, Sendable {
         public let id: String
@@ -34,13 +26,6 @@ public final class SessionManager: ObservableObject {
 
         public var project: String { cwd.folderName }
         public var label: String { title.map { "\($0) · \(project)" } ?? project }
-
-        public var capabilities: Capabilities {
-            switch mode {
-            case .observed: return [.readActivity, .voiceFocus, .sendWords]
-            case .managed: return [.readActivity, .voiceFocus, .sendWords, .approvePermissions]
-            }
-        }
     }
 
     @Published public private(set) var sessions: [Session] = []

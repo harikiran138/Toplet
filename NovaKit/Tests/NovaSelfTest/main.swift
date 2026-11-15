@@ -1280,6 +1280,8 @@ Task { @MainActor in
     await MemoryEndToEndTests().run()
     current = "ToolTests.run"
     await ToolTests().run()
+    current = "RecoveryTests.run"
+    await RecoveryTests().run()
     current = "BrainTests.run"
     await BrainTests().run()
     current = "GitAsyncTests.sinceOpenedAndWorktreesWithRealGit"

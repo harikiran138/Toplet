@@ -1,7 +1,9 @@
 import Foundation
 
 /// When Claude can't answer, and why: no network, the usage limit, or you switched to offline mode.
-/// While it holds, Nova's local brain takes every short spoken turn and says why it can't do more.
+/// While it holds and a brain is set, the brain takes every short spoken turn and says why it can't do more.
+/// The brain seam is nil by default since 2026-11-14 and exercised by tests only; without one, Nova just says
+/// that Claude can't answer (see `announcement`).
 public struct Fallback: Equatable, Sendable {
     public enum Reason: String, Sendable { case manual, offline, usageLimit }
 

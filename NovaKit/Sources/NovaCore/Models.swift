@@ -86,7 +86,8 @@ public enum ParlarEvent: Equatable, Sendable {
     /// A turn that matched one of Nova's local sentences (`parlar ctl local`): Nova runs it, and
     /// parlar gave it to no session.
     case local(String)
-    /// A turn no session took (none running or focused): Nova's second brain may answer it.
+    /// A turn no session took (none running or focused): Nova asks Claude itself through the `claude` tool
+    /// (a brain, when one is set, gets it first; none is by default since 2026-11-14).
     case unclaimed(String)
     /// parlar's gate asks whether Nova takes this short turn before Claude gets it (`parlar ctl verdict`).
     case ask(id: UInt64, text: String)

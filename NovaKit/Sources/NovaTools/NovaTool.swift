@@ -11,7 +11,7 @@ import NovaCore
 public protocol NovaTool: Sendable {
     /// Dotted and lowercase: "app.open".
     var name: String { get }
-    /// One line for menus, the local brain's tool list and the audit log.
+    /// One line for menus, the audit log, and the tool list of a brain when one is set (none by default).
     var summary: String { get }
     var tier: VoicePermission.Tier { get }
     func run(_ args: [String: String], on mac: MacSystem) async -> ToolResult

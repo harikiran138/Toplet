@@ -87,38 +87,3 @@ public struct SettingsView: View {
         .onAppear { model.permissions.refresh() }
     }
 }
-
-/// The menu bar icon: a laptop with a face on a teal capsule, as in the design. Gray while
-/// parlard is unreachable.
-public enum MenuBarIcon {
-    /// One image per state, built once: rebuilding it on every change redrew the menu bar needlessly.
-    nonisolated(unsafe) private static var cache: [String: NSImage] = [:]
-
-    public static func image(isAvailable: Bool, isListening: Bool) -> NSImage {
-        let key = "\(isAvailable)-\(isListening)"
-        if let cached = cache[key] { return cached }
-        let made = draw(isAvailable: isAvailable, isListening: isListening)
-        cache[key] = made
-        return made
-    }
-
-    static func draw(isAvailable: Bool, isListening: Bool) -> NSImage {
-        let size = NSSize(width: 34, height: 20)
-        let image = NSImage(size: size, flipped: false) { rect in
-            let fill = isAvailable ? NSColor(red: 0.12, green: 0.62, blue: 0.66, alpha: 1) : NSColor(white: 0.45, alpha: 1)
-            fill.setFill()
-            NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 1), xRadius: 9.5, yRadius: 9.5).fill()
-            let config = NSImage.SymbolConfiguration(pointSize: 12, weight: isListening ? .bold : .semibold)
-                .applying(.init(paletteColors: [.white]))
-            if let symbol = NSImage(systemSymbolName: "macbook", accessibilityDescription: "Nova")?.withSymbolConfiguration(config)
-                ?? NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: "Nova")?.withSymbolConfiguration(config) {
-                let s = symbol.size
-                symbol.draw(in: NSRect(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2, width: s.width, height: s.height))
-            }
-            return true
-        }
-        image.isTemplate = false
-        image.accessibilityDescription = "Nova"
-        return image
-    }
-}

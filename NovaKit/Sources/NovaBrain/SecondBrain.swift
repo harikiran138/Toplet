@@ -18,7 +18,9 @@ public struct BrainDecision: Equatable, Sendable {
     }
 }
 
-/// Nova's local brain for when Claude isn't there: no session listening, offline, or out of usage.
+/// The brain seam: a router for turns Claude can't take (no session listening, offline, out of usage).
+/// Not used in the running app: `CompanionModel.brain` is nil by default since 2026-11-14 (no local model, no
+/// Ollama), and only the self-tests construct one, with fake models. When it was live it worked like this.
 /// Three steps, cheapest first, measured on this Mac (NovaBench/docs/LOCAL_BRAIN_BENCHMARK_2026-11-08.md):
 ///  1. an exact sentence from `ToolPhrase` (no model);
 ///  2. the embedding router: the nearest example phrase picks the tool (EmbeddingGemma, ~0.02 s,
@@ -106,7 +108,7 @@ public actor SecondBrain {
 
     /// Build the example index now (loads the embedding model), so the first ask is fast; once built,
     /// a one-word probe keeps the model loaded and checks it still answers. False: the brain is
-    /// unavailable (Ollama down, model missing), and the caller turns parlar's gate off.
+    /// unavailable (its models do not answer), and the caller turns parlar's gate off.
     @discardableResult
     public func warm() async -> Bool {
         do {
