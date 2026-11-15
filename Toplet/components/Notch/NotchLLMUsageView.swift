@@ -132,7 +132,9 @@ struct NotchLLMUsageView: View {
                     window("Week", snap.week)
                     window("Session", snap.session)
                 }
-                Text("Limits unavailable").font(.caption2).foregroundStyle(.secondary)
+                // Claude's limits come only from the signed-in claude tool, so say what brings them back.
+                Text(provider == .claude ? "Limits need the signed-in claude tool" : "Limits unavailable")
+                    .font(.caption2).foregroundStyle(.secondary)
             } else {
                 ForEach(rows) { row in limitRow(row, now: now) }
                 // Token counts and estimated cost come from local logs (or, for Antigravity, the

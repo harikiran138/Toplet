@@ -31,7 +31,7 @@ Evidence for every row is in [audits/PRODUCT-REALITY-AUDIT.md](audits/PRODUCT-RE
 | Timer | Works | Presets, custom sound, optional mirroring of the Clock app's timer. |
 | Clock | Partial (new) | 12/24-hour time, world clocks, alarms (ring with the notch open; catch up after sleep). Alarms need Toplet running — not a system alarm. |
 | Games | Works (new) | Pairs (3 sizes), Tic-Tac-Toe (Relaxed or Perfect), Lights Out. Rules tested. |
-| Usage (AI plan limits) | Works | Claude, Codex, Cursor, Antigravity, New API. Off by default. Reads tokens read-only. |
+| Usage (AI plan limits) | Works | Claude, Codex, Cursor, Antigravity, New API. Off by default. Claude limits come only from the signed-in `claude` tool (no token read); the others read their tokens read-only. |
 | Agents (Claude Code, Codex) | Tested (core) | Live sessions, approvals from the notch. Off by default. |
 | Stats | Works | CPU, GPU, memory, network, disk. Off by default. |
 | Notes (+ Apple Notes sync) | Works | Sync is off by default. |

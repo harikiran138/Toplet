@@ -6,7 +6,6 @@
 #     (needs `python3 local/prepare.py` to have produced local/.work/resources)
 #  3. the repo's own standalone tests: tests/*.py, tests/test_cursor_quota_payload.swift
 #  4. Nova's self-test (NovaKit/, its own package; build products go to $T, not NovaKit/.build)
-#     (tests/test_claude_keychain.* touch the Keychain and are NEVER run here).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

@@ -200,11 +200,11 @@ LocalSend discovery uses UDP multicast `224.0.0.167:53317`, an `NWListener` and 
 
 | Reader | Items touched | Prompt behaviour |
 |---|---|---|
-| LLM Usage (off by default) | enumerates attributes of **all** generic-password items (`managers/LLMUsage/Quota/KeychainReader.swift:30-37`); reads `Claude Code-credentials*` via `/usr/bin/security … -w` (`:64-67`); reads `Codex Auth`, `cursor-access-token` via `SecItemCopyMatching` (`:6-18`, `CursorTokenStore.swift:6`); Antigravity item `gemini`/`antigravity` via `security` (`AntigravityUsageProvider.swift:77-79`) | macOS keychain "wants to use … in your keychain" dialogs naming `security` or Atoll; choosing "Always Allow" grants a persistent ACL |
-| Writes to another app's item | `security -i add-generic-password -U` on Claude Code's credential item (`KeychainReader.swift:87-109`) | can alter Claude Code's keychain ACL partition (the code tries to preserve it, comment `:55-58`) |
+| LLM Usage (off by default) | Claude: nothing since 2026-11-15 (its limits come only from the signed-in `claude` tool); reads `Codex Auth`, `cursor-access-token` via `SecItemCopyMatching` (`:6-18`, `CursorTokenStore.swift:6`); Antigravity item `gemini`/`antigravity` via `security` (`AntigravityUsageProvider.swift:77-79`) | macOS keychain "wants to use … in your keychain" dialogs naming `security` or Atoll; choosing "Always Allow" grants a persistent ACL |
+| Writes to another app's item | none (the Claude Code credential write helper was removed on 2026-11-15) | none |
 | Atoll's own items | `com.Ebullioscopic.Atoll.new-api`, `…SpotifyLibrary`, `…Cider` | normal prompts only on rebuilt/re-signed binaries |
 
-Manual action: respond in the dialog, or manage in **Keychain Access.app**. Never run `scripts/test_claude_keychain.sh` / `tests/test_claude_keychain.swift` (they read the Keychain).
+Manual action: respond in the dialog, or manage in **Keychain Access.app**.
 
 ### 4.18 Other privileges and behaviours that are not TCC prompts
 
