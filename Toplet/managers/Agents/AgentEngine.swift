@@ -83,6 +83,8 @@ final class AgentEngine {
     var currentSessions: [AgentSession] { sync { SessionReducer.sorted(state) } }
     var currentPending: [PendingApproval] { sync { pendingList } }
     var serverStats: AgentSocketServer.Stats? { sync { server?.currentStats } }
+    /// true while the hook socket server is running and still owns the socket file (see AgentSocketServer.isListening).
+    var isListening: Bool { sync { server?.isListening ?? false } }
 
     /// The hook installer gives PermissionRequest a 900 s backstop and requires the core's timeout to stay <= 600 s.
     static let maxApprovalTimeout: TimeInterval = 600

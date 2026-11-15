@@ -142,7 +142,7 @@ struct NotchAgentsView: View {
         let all = center.sessions.filter { !ui.hiddenSessions.contains($0.id) }
         func rank(_ s: AgentSession) -> Int {
             if s.status == .needsPermission || s.status == .waitingInput || s.status == .failed { return 0 }
-            if s.uiFinishedUnseen && (s.status == .idle || s.status == .done) { return 1 }
+            if s.hasUnseenCompletion && (s.status == .idle || s.status == .done) { return 1 }
             return 2
         }
         return all.enumerated().sorted { (a, b) in
@@ -151,7 +151,7 @@ struct NotchAgentsView: View {
         }.map(\.element)
     }
 
-    private var unseenCount: Int { center.sessions.filter { $0.uiFinishedUnseen && ($0.status == .idle || $0.status == .done) }.count }
+    private var unseenCount: Int { center.sessions.filter { $0.hasUnseenCompletion && ($0.status == .idle || $0.status == .done) }.count }
 
     private var attentionKeys: Set<SessionKey> {
         var keys = Set(center.sessions.filter { $0.status == .needsPermission || $0.status == .waitingInput }.map(\.key))
@@ -334,7 +334,7 @@ struct NotchAgentsView: View {
                         subagentsOpen: ui.expandedSubagents.contains(session.id),
                         focus: $focus,
                         onToggle: {
-                            if session.uiFinishedUnseen { onAcknowledge(session.key) }
+                            if session.hasUnseenCompletion { onAcknowledge(session.key) }
                             withAnimation(animationsOn ? AgentsMotion.rowMorph : nil) { ui.toggleSession(session.id) }
                         },
                         onToggleSubagents: {

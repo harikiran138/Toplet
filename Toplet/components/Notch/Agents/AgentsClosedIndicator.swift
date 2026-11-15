@@ -74,7 +74,7 @@ struct AgentsClosedSummary: Equatable {
             if !attention.isEmpty { out.append(.init(kind: kind, state: .attention, count: attention.count)); continue }
             let failed = mine.filter { $0.status == .failed }.count
             if failed > 0 { out.append(.init(kind: kind, state: .failed, count: failed)); continue }
-            let finished = mine.filter { $0.uiFinishedUnseen && ($0.status == .idle || $0.status == .done) }.count
+            let finished = mine.filter { $0.hasUnseenCompletion && ($0.status == .idle || $0.status == .done) }.count
             if finished > 0 { out.append(.init(kind: kind, state: .finished, count: finished)); continue }
             let running = mine.filter { $0.status == .running || $0.status == .starting }.count
             if running > 0 { out.append(.init(kind: kind, state: .running, count: running)) }

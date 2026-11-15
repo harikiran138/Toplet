@@ -131,6 +131,18 @@ final class AgentSocketServer {
         return try queue.sync(execute: f)
     }
 
+    /// Honest "is the channel up": started, the listening socket is open, and the file at `socketPath` is still the
+    /// socket this server bound (same inode and device). false when the file was deleted or replaced by someone else
+    /// (e.g. another app instance), which a plain stat of the path cannot tell. One lstat; cheap enough for a log line.
+    var isListening: Bool {
+        runOnQueueSync {
+            guard isRunning, listenFD >= 0 else { return false }
+            var st = stat()
+            guard lstat(socketPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFSOCK else { return false }
+            return st.st_ino == socketIno && st.st_dev == socketDev
+        }
+    }
+
     var connectionCount: Int { runOnQueueSync { conns.count } }
     var pendingCount: Int { broker.count }
     var currentStats: Stats { runOnQueueSync { stats } }

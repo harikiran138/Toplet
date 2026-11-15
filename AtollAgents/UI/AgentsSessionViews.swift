@@ -42,7 +42,7 @@ struct SessionRowView: View {
 
     private var passive: Bool { !session.isLive }
     /// Finished since the user last looked (green check until acknowledged).
-    private var finished: Bool { session.uiFinishedUnseen && (session.status == .idle || session.status == .done) }
+    private var finished: Bool { session.hasUnseenCompletion && (session.status == .idle || session.status == .done) }
     private var isFocused: Bool { focus.wrappedValue == .session(session.id) }
 
     /// State tint of the glass: orange = needs you, red = failed, green = running; nothing for idle/done/passive.

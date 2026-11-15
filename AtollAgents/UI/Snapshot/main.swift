@@ -107,7 +107,7 @@ func mixedSessions(_ n: Int) -> [AgentSession] {
         default: out.append(session(kind, "s\(i)", p, status: .done, live: false, prompt: "Old session", since: 7200))
         }
     }
-    AgentsUnseenFixture.ids = Set(out.filter { $0.status == .idle && $0.isLive }.map(\.id))       // finished, not yet seen
+    for i in out.indices where out[i].status == .idle && out[i].isLive { out[i].hasUnseenCompletion = true }   // finished, not yet seen
     return out
 }
 

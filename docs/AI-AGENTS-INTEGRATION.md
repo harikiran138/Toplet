@@ -74,10 +74,9 @@ local/sync-agents.sh <this repo>      # from the tree that owns AtollAgents/
 local/agents-compat.sh                # then, in this tree
 ```
 
-`agents-compat.sh` applies two mechanical fixes to the synced copies only (the standalone sources are untouched; the same changes belong in `AtollAgents/` at the source):
+`agents-compat.sh` applies one mechanical fix to the synced copies only (the standalone sources are untouched): `UsageSnapshot` collides with `managers/LLMUsage/UsageProvider.swift` (`struct UsageSnapshot`), which the standalone tests could not see; it is renamed `AgentUsageSnapshot`.
 
-1. `UsageSnapshot` collides with `managers/LLMUsage/UsageProvider.swift` (`struct UsageSnapshot`), which the standalone tests could not see; it is renamed `AgentUsageSnapshot`.
-2. `AgentSession.uiFinishedUnseen` in `AgentsComponents.swift` was still the fixture stand-in (`AgentsUnseenFixture.ids.contains(id)`), so "finished since you last looked" never showed in the real app; it now returns `hasUnseenCompletion`, as the file's own integration note says.
+"Finished since you last looked" needs no rewrite any more: the UI reads `AgentSession.hasUnseenCompletion` directly (the `uiFinishedUnseen` / `AgentsUnseenFixture` stand-in is gone; the snapshot harness sets `hasUnseenCompletion` on its fixture sessions instead).
 
 ## 7. Limits
 

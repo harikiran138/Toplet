@@ -344,6 +344,11 @@ public final class AgentCenter: ObservableObject {
         engine?.refreshDiscovery()
     }
 
+    /// Whether the hook channel is really up right now: the engine's socket server is running and the socket file is
+    /// still the one it bound (inode + device). false when stopped, when the server failed to start, or when the file
+    /// was removed or replaced. Not published; read it when needed (one lstat on the engine queue).
+    public var isListening: Bool { engine?.isListening ?? false }
+
     // MARK: The user's board (sections and small tasks), persisted locally
 
     private func loadBoardIfNeeded() {

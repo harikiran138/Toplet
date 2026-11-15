@@ -89,10 +89,7 @@ struct AgentBadge: View {
             .font(.system(size: 9.5, weight: .semibold))
             .lineLimit(1)
             .foregroundStyle(c)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .agentsInset(tint: c, shape: .capsule)
-            .fixedSize()
+            .modifier(AgentsPillBase(tint: c, filled: true))
     }
 }
 
@@ -110,11 +107,21 @@ struct AgentGlyph: View {
     }
 }
 
-private struct ChipSurface: ViewModifier {
+/// The one pill shape shared by `AgentBadge` and `AgentsChip`: 8/2 padding, at least `height` tall, capsule inset
+/// tinted like the text (or bare when not filled), never compressed. Callers choose only font and colour.
+private struct AgentsPillBase: ViewModifier {
+    static let height: CGFloat = 17                         // a 10 pt semibold chip's natural height
     let tint: Color
     let filled: Bool
     func body(content: Content) -> some View {
-        if filled { content.agentsInset(tint: tint, shape: .capsule) } else { content }
+        let padded = content
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .frame(minHeight: AgentsPillBase.height)
+        Group {
+            if filled { padded.agentsInset(tint: tint, shape: .capsule) } else { padded }
+        }
+        .fixedSize()
     }
 }
 
@@ -130,10 +137,7 @@ struct AgentsChip: View {
             Text(verbatim: text).font(.system(size: 10, weight: .semibold)).monospacedDigit().lineLimit(1)
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
-        .modifier(ChipSurface(tint: tint, filled: filled))
-        .fixedSize()
+        .modifier(AgentsPillBase(tint: tint, filled: filled))
     }
 }
 
@@ -251,21 +255,6 @@ enum AgentsClipboard {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
-}
-
-// MARK: - SHIM for the "finished since you last looked" state
-//
-// Core is adding `AgentSession.hasUnseenCompletion`, `AgentCenter.acknowledge(_:)`, `acknowledgeAll()` and
-// `unseenCompletionCount`. Until they land the UI reads this single computed property. INTEGRATION: replace the body of
-// `uiFinishedUnseen` with `hasUnseenCompletion` (one line); until then it is driven by `AgentsUnseenFixture` (fixtures only).
-
-enum AgentsUnseenFixture {
-    nonisolated(unsafe) static var ids: Set<String> = []
-}
-
-extension AgentSession {
-    /// FIXTURE-ONLY until Core lands `hasUnseenCompletion`.
-    var uiFinishedUnseen: Bool { AgentsUnseenFixture.ids.contains(id) }
 }
 
 extension AgentsFormat {

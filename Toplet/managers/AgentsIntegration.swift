@@ -76,7 +76,6 @@ final class AgentsRuntime: ObservableObject {
     private var knownStatus: [String: SessionStatus] = [:]
     private var knownPending = Set<UUID>()
     private var lastUnseen = 0
-    private var serverErrored = false
     /// false until the socket had a moment to bind after start(); keeps the first log line truthful.
     private var settled = false
 
@@ -237,8 +236,7 @@ final class AgentsRuntime: ObservableObject {
         c.$serverError
             .sink { [weak self] message in
                 MainActor.assumeIsolated {
-                    self?.serverErrored = (message?.isEmpty == false)
-                    self?.logState()
+                    self?.logState() // a server error changes what isListening reports
                 }
             }
             .store(in: &centerCancellables)
@@ -301,13 +299,7 @@ final class AgentsRuntime: ObservableObject {
 
     private func resetLogState() {
         lastSessions = []; lastPending = []; lastLine = ""
-        knownStatus = [:]; knownPending = []; lastUnseen = 0; serverErrored = false; settled = false
-    }
-
-    private func socketIsListening() -> Bool {
-        var st = stat()
-        let path = (NSHomeDirectory() as NSString).appendingPathComponent(".atoll/run/agent.sock")
-        return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFSOCK
+        knownStatus = [:]; knownPending = []; lastUnseen = 0; settled = false
     }
 
     private func logState() {
@@ -317,7 +309,9 @@ final class AgentsRuntime: ObservableObject {
         let claude = s.filter { $0.key.kind == .claudeCode }.count
         let codex = s.filter { $0.key.kind == .codex }.count
         let unseen = s.filter { $0.hasUnseenCompletion }.count
-        let listening = !serverErrored && socketIsListening()
+        // The server itself says whether it is listening on the socket it bound (a file at the path is not enough:
+        // it may be stale or belong to another instance).
+        let listening = center.isListening
         let line = "sessions=\(s.count) live=\(live) passive=\(s.count - live) claude=\(claude) codex=\(codex) pending=\(lastPending.count) unseen=\(unseen) listening=\(listening ? "yes" : "no")"
         guard line != lastLine else { return }
         lastLine = line

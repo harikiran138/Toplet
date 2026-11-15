@@ -233,6 +233,43 @@ func runEngineTests() async {
         eng.stop()
     }
 
+    section("isListening: server, engine and center report the real socket, not just a file at the path")
+    do {
+        let dir = makeTmp("il")
+        let path = dir + "/run/agent.sock"
+        mkdir(dir + "/run", 0o700)
+        let a = AgentSocketServer(socketPath: path)
+        check(!a.isListening, "server: not listening before start()")
+        do { try a.start() } catch { check(false, "fixture server starts (\(error))") }
+        check(a.isListening, "server: listening after start()")
+        unlink(path)
+        check(!a.isListening, "server: socket file removed -> not listening, although the server still runs")
+        check(a.isRunning, "...(isRunning alone would still say yes)")
+        let b = AgentSocketServer(socketPath: path)
+        do { try b.start() } catch { check(false, "a second server binds the free path (\(error))") }
+        check(b.isListening, "the new owner of the path is listening")
+        check(!a.isListening, "server: path now holds another socket (different inode) -> not listening")
+        b.stop(); a.stop()
+        check(!a.isListening && !b.isListening, "server: stopped -> not listening")
+
+        // Engine: failed bind, retry, stop.
+        let holder = AgentSocketServer(socketPath: path)
+        do { try holder.start() } catch { check(false, "holder starts (\(error))") }
+        var cfg = engineConfig(socket: path)
+        cfg.expireInterval = 3600
+        let eng = AgentEngine(config: cfg)
+        check(!eng.isListening, "engine: not listening before start()")
+        eng.start()
+        check(!eng.isListening, "engine: bind failed (path held by another listener) -> not listening")
+        check(holder.isListening, "...while the other listener still is")
+        holder.stop()
+        eng.runExpiry()
+        check(eng.isListening, "engine: listening after the retry binds")
+        eng.stop()
+        check(!eng.isListening, "engine: stopped -> not listening")
+
+    }
+
     section("AgentEngine: discovery wiring")
     do {
         let base = makeTmp("ed")
@@ -317,6 +354,28 @@ func runEngineTests() async {
 
 @MainActor
 func runCenterTests() async {
+    section("AgentCenter: isListening")
+    do {
+        let dir = makeTmp("cl")
+        var ccfg = AgentCenterConfig(socketPath: dir + "/c/run/agent.sock", claudeDir: dir + "/claude", codexDir: dir + "/codex", boardURL: URL(fileURLWithPath: dir + "/b.json"))
+        ccfg.enableDiscovery = false
+        let c = AgentCenter(config: ccfg)
+        check(!c.isListening, "center: not listening before start()")
+        c.start()
+        check(await waitUntil { c.isListening }, "center: listening after start()")
+        unlink(dir + "/c/run/agent.sock")
+        check(!c.isListening, "center: socket file removed -> not listening")
+        c.stop()
+        check(!c.isListening, "center: stopped -> not listening")
+        mkdir(dir + "/open", 0o755); chmod(dir + "/open", 0o755)
+        var bad = ccfg; bad.socketPath = dir + "/open/agent.sock"
+        let c2 = AgentCenter(config: bad)
+        c2.start()
+        check(await waitUntil { c2.serverError != nil }, "center: insecure socket directory -> server error")
+        check(!c2.isListening, "...and not listening")
+        c2.stop()
+    }
+
     section("AgentCenter: lifecycle")
     do {
         let preview = AgentCenter.preview(sessions: [], pending: [], board: [BoardSection(title: "x")], hooks: .installed(claude: true, codex: false))

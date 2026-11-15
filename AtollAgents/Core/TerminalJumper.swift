@@ -26,11 +26,19 @@ import AppKit
 
 protocol AppleScriptRunning {
     func run(_ source: String) -> AppleScriptOutcome
+    /// true when `run` must be called on the main thread (NSAppleScript). The jumper then stays on main; otherwise it
+    /// runs the script on a background queue so a slow terminal or the first-time Automation prompt cannot freeze the notch.
+    var requiresMainThread: Bool { get }
+}
+
+extension AppleScriptRunning {
+    var requiresMainThread: Bool { false }
 }
 
 enum AppleScriptOutcome: Equatable {
     case ok(String)
     case notAuthorized                 // Automation permission missing (error -1743)
+    case timedOut                      // no answer within the runner's timeout (slow terminal, prompt left open)
     case failed(Int, String)
 }
 
@@ -56,8 +64,12 @@ final class NoopActivationObserver: ActivationObserving {
     func stop() {}
 }
 
+/// In-process NSAppleScript. NSAppleScript is not thread-safe and is documented for main-thread use only, so the jumper
+/// keeps it on main (`requiresMainThread`), where a slow terminal or the Automation prompt blocks the UI. Not the default:
+/// `AgentsOsascriptRunner` is. Kept as a seam for callers that need in-process execution.
 struct NSAppleScriptRunner: AppleScriptRunning {
     init() {}
+    var requiresMainThread: Bool { true }
     func run(_ source: String) -> AppleScriptOutcome {
         guard let script = NSAppleScript(source: source) else { return .failed(-1, "could not compile script") }
         var err: NSDictionary?
@@ -70,6 +82,51 @@ struct NSAppleScriptRunner: AppleScriptRunning {
         }
         return .ok(result.stringValue ?? "")
     }
+}
+
+/// Runs AppleScript as a child process (`/usr/bin/osascript -e <source>`, argument array, no shell): safe on any
+/// thread and bounded by `timeout`. The timeout is generous because a person may be answering the first-time
+/// Automation prompt while it runs.
+struct AgentsOsascriptRunner: AppleScriptRunning {
+    static let executable = "/usr/bin/osascript"
+    static let defaultTimeout: TimeInterval = 45
+    static let notAuthorizedCode = -1743
+
+    let runner: ProcessRunning
+    let timeout: TimeInterval
+
+    init(runner: ProcessRunning = SystemProcessRunner(), timeout: TimeInterval = AgentsOsascriptRunner.defaultTimeout) {
+        self.runner = runner; self.timeout = timeout
+    }
+
+    func run(_ source: String) -> AppleScriptOutcome {
+        let r = runner.run(executable: AgentsOsascriptRunner.executable, arguments: ["-e", source], cwd: nil, timeout: timeout, maxOutput: 64 * 1024)
+        return AgentsOsascriptRunner.outcome(r)
+    }
+
+    /// Maps an osascript run to an outcome. stdout loses its trailing newline ("notfound\n" -> "notfound");
+    /// the error number comes from stderr ("6:56: execution error: ... (-1743)").
+    static func outcome(_ r: ProcessRunResult) -> AppleScriptOutcome {
+        if r.launchError != nil { return .failed(-1, "could not start osascript") }
+        if r.timedOut { return .timedOut }
+        if r.status == 0 {
+            var out = Substring(r.stdout)
+            while let last = out.last, last.isNewline { out = out.dropLast() }
+            return .ok(String(out))
+        }
+        let code = errorNumber(r.stderr) ?? -1
+        if code == notAuthorizedCode { return .notAuthorized }
+        return .failed(code, "AppleScript error")
+    }
+
+    /// The last "(-NNNN)" in osascript's stderr, or nil.
+    static func errorNumber(_ stderr: String) -> Int? {
+        let ns = stderr as NSString
+        guard let m = errorPattern.matches(in: stderr, range: NSRange(location: 0, length: ns.length)).last, m.numberOfRanges > 1 else { return nil }
+        return Int(ns.substring(with: m.range(at: 1)))
+    }
+
+    private static let errorPattern = try! NSRegularExpression(pattern: "\\((-?[0-9]{1,6})\\)")
 }
 
 #if canImport(AppKit)
@@ -206,9 +263,11 @@ final class TerminalJumper {
     let processCwd: (Int32) -> String?
     let now: () -> Date
     let locateTmux: () -> String?
-    private var deniedAt: [String: Date] = [:]
+    private var deniedAt: [String: Date] = [:]            // guarded by `queue`
+    private var scriptsInFlight: Set<String> = []          // guarded by `queue`: terminals with a script still running
+    private let queue = DispatchQueue(label: "atoll.agents.jumper")
 
-    init(scripts: AppleScriptRunning = NSAppleScriptRunner(), opener: URLOpening = WorkspaceURLOpener(),
+    init(scripts: AppleScriptRunning = AgentsOsascriptRunner(), opener: URLOpening = WorkspaceURLOpener(),
          activator: AppActivating = WorkspaceAppActivator(), runner: ProcessRunning = SystemProcessRunner(),
          pidAlive: @escaping (Int32, Date?) -> Bool = { ProcessLiveness.isAlive(pid: $0, expectedStart: $1) },
          processCwd: @escaping (Int32) -> String? = { LibprocSource().cwd($0) },
@@ -230,7 +289,8 @@ final class TerminalJumper {
         return nil
     }
 
-    /// Jumps to the session's terminal/app. `completion` is always called on the main queue.
+    /// Jumps to the session's terminal/app. `completion` is always called on the main queue. Terminal scripts and tmux run
+    /// off the main thread (unless the script runner requires main), so the notch never waits on another app.
     func jump(to s: AgentSession, completion: @escaping (JumpResult) -> Void) {
         if let problem = validate(s) { finish(.failed(problem), completion); return }
         guard let target = s.jump else {
@@ -240,7 +300,20 @@ final class TerminalJumper {
         }
         switch target {
         case .terminal(let bundleID, let tty):
-            finish(jumpTerminal(bundleID: bundleID, tty: tty, cwd: s.cwd, title: s.title ?? s.name), completion)
+            let title = s.title ?? s.name
+            if scripts.requiresMainThread {
+                // NSAppleScript: main thread only (it may block the UI; the default osascript runner does not).
+                if Thread.isMainThread { finish(jumpTerminal(bundleID: bundleID, tty: tty, cwd: s.cwd, title: title), completion) }
+                else { DispatchQueue.main.async { [self] in finish(jumpTerminal(bundleID: bundleID, tty: tty, cwd: s.cwd, title: title), completion) } }
+                return
+            }
+            // One script per terminal at a time: clicks while a script (or the Automation prompt) is pending do not stack.
+            guard beginScript(bundleID) else { finish(.failed(TerminalJumper.waitingNotice(bundleID)), completion); return }
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                let r = jumpTerminal(bundleID: bundleID, tty: tty, cwd: s.cwd, title: title)
+                endScript(bundleID)
+                finish(r, completion)
+            }
         case .tmux(let t, let client):
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 let r = jumpTmux(target: t, tty: s.tty, clientBundleID: client)
@@ -258,11 +331,22 @@ final class TerminalJumper {
         if Thread.isMainThread { completion(r) } else { DispatchQueue.main.async { completion(r) } }
     }
 
+    private func beginScript(_ bundleID: String) -> Bool { queue.sync { scriptsInFlight.insert(bundleID).inserted } }
+    private func endScript(_ bundleID: String) { queue.sync { _ = scriptsInFlight.remove(bundleID) } }
+
+    /// true while a jump script for `bundleID` is still running (tests, diagnostics).
+    func isWaiting(for bundleID: String) -> Bool { queue.sync { scriptsInFlight.contains(bundleID) } }
+
+    /// Shown when the user jumps again while the previous script for that terminal has not answered yet.
+    static func waitingNotice(_ bundleID: String) -> String {
+        "Still waiting for \(displayName(bundleID)) to respond; check for a permission prompt."
+    }
+
     // MARK: Terminal.app / iTerm2 / Ghostty
 
     func jumpTerminal(bundleID: String, tty: String?, cwd: String, title: String?) -> JumpResult {
         let name = TerminalJumper.displayName(bundleID)
-        if let d = deniedAt[bundleID], now().timeIntervalSince(d) < TerminalJumper.denialCooldown {
+        if let d = queue.sync(execute: { deniedAt[bundleID] }), now().timeIntervalSince(d) < TerminalJumper.denialCooldown {
             _ = activator.activate(bundleID: bundleID)
             return .failed("Toplet needs Automation permission to control \(name) (System Settings > Privacy & Security > Automation).")
         }
@@ -275,9 +359,13 @@ final class TerminalJumper {
             if out == "notfound" { _ = activator.activate(bundleID: bundleID); return .failed("Could not find that session's tab in \(name); activated it instead.") }
             return .ok
         case .notAuthorized:
-            deniedAt[bundleID] = now()
+            let at = now()
+            queue.sync { deniedAt[bundleID] = at }
             _ = activator.activate(bundleID: bundleID)
             return .failed("Toplet needs Automation permission to control \(name) (System Settings > Privacy & Security > Automation).")
+        case .timedOut:                                     // not a denial: the next jump tries again
+            _ = activator.activate(bundleID: bundleID)
+            return .failed("\(name) did not respond in time; activated it instead.")
         case .failed(_, _):
             _ = activator.activate(bundleID: bundleID)
             return .failed("Could not switch to the session in \(name); activated it instead.")

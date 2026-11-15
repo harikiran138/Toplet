@@ -48,6 +48,24 @@ final class FakeRunner: ProcessRunning {
     }
 }
 
+/// AppleScript fake whose `run` blocks until released; records the thread it ran on.
+final class BlockingScripts: AppleScriptRunning {
+    let gate = DispatchSemaphore(value: 0)
+    let ran = Atomic<[Bool]>([])            // Thread.isMainThread per run
+    var outcome: AppleScriptOutcome = .ok("ok")
+    func run(_ source: String) -> AppleScriptOutcome {
+        ran.mutate { $0.append(Thread.isMainThread) }
+        gate.wait()
+        return outcome
+    }
+}
+/// AppleScript fake that claims to need the main thread (like NSAppleScriptRunner).
+final class MainOnlyScripts: AppleScriptRunning {
+    let ranOnMain = Atomic<[Bool]>([])
+    var requiresMainThread: Bool { true }
+    func run(_ source: String) -> AppleScriptOutcome { ranOnMain.mutate { $0.append(Thread.isMainThread) }; return .ok("ok") }
+}
+
 /// Decodes an AppleScript string literal ("..." with \\ and \" escapes). nil when the literal is not well formed
 /// (i.e. when something could terminate it early).
 func parseASLiteral(_ s: String) -> String? {
@@ -297,6 +315,89 @@ func runMiscTests() async {
         eq(r, .failed("tmux was not found."), "tmux missing: a clear notice")
         eq(TmuxTool.parsePanes("/dev/ttys001\ta\t0\t0\t10\nbroken line\n/dev/ttys002\t-evil\t0\t0\t11\n/dev/ttys003\tb\tx\t0\t12\n").map { $0.target }, ["a:0.0"], "tmux parsePanes: malformed lines and option-like session names are dropped")
         eq(TmuxTool.jumpCommands(for: TmuxTool.Pane(tty: "t", target: "s:1.2", window: "s:1", session: "s", pid: 1)), [["switch-client", "-t", "s"], ["select-window", "-t", "s:1"], ["select-pane", "-t", "s:1.2"]], "tmux jumpCommands")
+    }
+
+    section("TerminalJumper: AppleScript off the main thread (osascript runner, timeout, one script per terminal)")
+    do {
+        // The real runners
+        check(NSAppleScriptRunner().requiresMainThread, "NSAppleScript is main-thread only, so its runner asks for main")
+        check(!AgentsOsascriptRunner().requiresMainThread, "the osascript runner may run on any thread")
+        check(!FakeScripts().requiresMainThread, "runners default to off-main")
+        let pr = FakeRunner()
+        let osa = AgentsOsascriptRunner(runner: pr, timeout: 7)
+        func res(_ status: Int32, _ out: String = "", _ err: String = "", timedOut: Bool = false, launch: String? = nil) -> ProcessRunResult {
+            ProcessRunResult(status: status, stdout: out, stderr: err, timedOut: timedOut, launchError: launch)
+        }
+        pr.handler = { _, _ in res(0, "notfound\n") }
+        eq(osa.run("return \"notfound\""), .ok("notfound"), "osascript stdout loses its trailing newline (\"notfound\" is still recognised)")
+        let call = pr.calls.get().last
+        eq(call?.exe, "/usr/bin/osascript", "osascript runs by absolute path")
+        eq(call?.args ?? [], ["-e", "return \"notfound\""], "...with the script as one -e argument (argument array, no shell)")
+        eq(call?.cwd, nil, "...and no working directory")
+        pr.handler = { _, _ in res(0, "ok\r\n") }
+        eq(osa.run("x"), .ok("ok"), "CRLF is trimmed too")
+        pr.handler = { _, _ in res(1, "", "6:56: execution error: Not authorized to send Apple events to Terminal. (-1743)\n") }
+        eq(osa.run("x"), .notAuthorized, "error -1743 on stderr: Automation not authorised")
+        pr.handler = { _, _ in res(1, "", "12:40: execution error: Terminal got an error: Can’t get window 1. (-1728)\n") }
+        eq(osa.run("x"), .failed(-1728, "AppleScript error"), "other errors keep their number")
+        pr.handler = { _, _ in res(1, "", "garbage") }
+        eq(osa.run("x"), .failed(-1, "AppleScript error"), "an error without a number is still a failure")
+        pr.handler = { _, _ in res(-1, timedOut: true) }
+        eq(osa.run("x"), .timedOut, "a run past the timeout is .timedOut")
+        pr.handler = { _, _ in res(-1, launch: "no such file") }
+        eq(osa.run("x"), .failed(-1, "could not start osascript"), "osascript that cannot start is a failure")
+        eq(AgentsOsascriptRunner.errorNumber("1:2: execution error: a (b) c (-1743)"), -1743, "errorNumber takes the last (number)")
+        eq(AgentsOsascriptRunner.errorNumber("(-1) then (-2753)"), -2753, "...even when several appear")
+        eq(AgentsOsascriptRunner.errorNumber("no number (here)"), nil, "...and nil when there is none")
+        check(AgentsOsascriptRunner.defaultTimeout >= 30, "the default timeout leaves time to answer the Automation prompt (\(Int(AgentsOsascriptRunner.defaultTimeout)) s)")
+
+        // Real /usr/bin/osascript on scripts that address no application (no Automation prompt).
+        let real = AgentsOsascriptRunner(runner: SystemProcessRunner(), timeout: 10)
+        eq(real.run("return \"notfound\""), .ok("notfound"), "real osascript: result text without the newline")
+        eq(real.run("error \"denied\" number -1743"), .notAuthorized, "real osascript: -1743 maps to notAuthorized")
+        eq(real.run("error \"x\" number -1728"), .failed(-1728, "AppleScript error"), "real osascript: other error numbers are parsed")
+        eq(AgentsOsascriptRunner(runner: SystemProcessRunner(), timeout: 0.5).run("delay 5"), .timedOut, "real osascript: a hung script is stopped at the timeout")
+
+        // The jumper keeps the main thread free and runs one script per terminal at a time.
+        let act = FakeActivator(running: ["com.apple.Terminal", "com.googlecode.iterm2"])
+        let blocking = BlockingScripts()
+        let j = TerminalJumper(scripts: blocking, opener: FakeOpener(), activator: act, runner: FakeRunner(), pidAlive: { _, _ in true }, processCwd: { _ in "/work/proj" })
+        let first = Atomic<JumpResult?>(nil)
+        DispatchQueue.main.async { j.jump(to: sess(.terminal(bundleID: "com.apple.Terminal", tty: "/dev/ttys004"))) { first.set($0) } }
+        check(await waitUntil { j.isWaiting(for: "com.apple.Terminal") && blocking.ran.get().count == 1 }, "a terminal jump is pending while its script runs")
+        eq(blocking.ran.get(), [false], "...and the script runs off the main thread, even when the jump starts on main")
+        var r = await jumpAsync(j, sess(.terminal(bundleID: "com.apple.Terminal", tty: "/dev/ttys004")))
+        eq(r, .failed(TerminalJumper.waitingNotice("com.apple.Terminal")), "a second jump to the same terminal while waiting: a notice, no second script")
+        check(TerminalJumper.waitingNotice("com.apple.Terminal").contains("Terminal"), "...that names the terminal")
+        eq(blocking.ran.get().count, 1, "...the script did not run again")
+        eq(first.get(), nil, "the first jump has not completed yet")
+        blocking.gate.signal()
+        check(await waitUntil { first.get() != nil }, "releasing the script completes the first jump")
+        eq(first.get() ?? nil, .ok, "...with its result")
+        check(!j.isWaiting(for: "com.apple.Terminal"), "...and the terminal is no longer pending")
+        blocking.gate.signal()
+        r = await jumpAsync(j, sess(.terminal(bundleID: "com.apple.Terminal", tty: "/dev/ttys004")))
+        eq(r, .ok, "the next jump runs the script again")
+
+        // Timeout: a notice, the terminal is activated, and it is not treated as a denial.
+        let scripts = FakeScripts()
+        let j2 = TerminalJumper(scripts: scripts, opener: FakeOpener(), activator: act, runner: FakeRunner(), pidAlive: { _, _ in true }, processCwd: { _ in "/work/proj" })
+        scripts.outcomes = [.timedOut]
+        r = await jumpAsync(j2, sess(.terminal(bundleID: "com.googlecode.iterm2", tty: "/dev/ttys004")))
+        eq(r, .failed("iTerm2 did not respond in time; activated it instead."), "timed-out script: a clear notice")
+        eq(act.activated.get().last, "com.googlecode.iterm2", "...and the terminal is activated")
+        scripts.outcomes = [.ok("ok")]
+        let n0 = scripts.ran.get().count
+        r = await jumpAsync(j2, sess(.terminal(bundleID: "com.googlecode.iterm2", tty: "/dev/ttys004")))
+        eq(r, .ok, "a timeout starts no denial cooldown: the next jump runs the script")
+        eq(scripts.ran.get().count, n0 + 1, "...exactly once")
+
+        // A runner that needs main stays on main.
+        let mainOnly = MainOnlyScripts()
+        let j3 = TerminalJumper(scripts: mainOnly, opener: FakeOpener(), activator: act, runner: FakeRunner(), pidAlive: { _, _ in true }, processCwd: { _ in "/work/proj" })
+        r = await jumpAsync(j3, sess(.terminal(bundleID: "com.apple.Terminal", tty: "/dev/ttys004")))
+        eq(r, .ok, "main-only runner: the jump still works")
+        eq(mainOnly.ranOnMain.get(), [true], "...and its script ran on the main thread")
     }
 
     section("Source audit: no keystrokes, no Accessibility, no shell, no auto-approve flags")
