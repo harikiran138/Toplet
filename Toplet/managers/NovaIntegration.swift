@@ -130,18 +130,33 @@ final class NovaIntegration: ObservableObject {
         NovaIntegrationLog.note("focus session")
         Task { @MainActor in
             await voiceClient.focus(id)
-            refreshWake()
+            refreshWake(force: true)
         }
     }
 
-    func refreshWake() {
+    /// While Nova does not run inside Toplet each read launches `parlar ctl state`, and two notch views ask every 3 s:
+    /// a read is skipped while one is running or when one started less than this many seconds ago.
+    static let wakeReadMinInterval: TimeInterval = 2.5
+    private var wakeReadInFlight = false
+    private var lastWakeRead: Date?
+
+    /// Re-reads the wake gate and the session list. `force` reads now, for right after a change made here.
+    func refreshWake(force: Bool = false) {
         if state == .running {
             setWake(host.parlar.wakeGate, phrase: host.model.wakePhrase)
             setSessions(host.parlar.sessions, answering: host.parlar.phase != .unavailable)
             return
         }
+        let now = Date()
+        if !force {
+            guard !wakeReadInFlight,
+                  !FetchReuse.canReuse(fetchedAt: lastWakeRead, now: now, maxAge: Self.wakeReadMinInterval) else { return }
+        }
+        wakeReadInFlight = true
+        lastWakeRead = now
         Task { @MainActor in
             let answered = await wakeReader.refreshState()
+            wakeReadInFlight = false
             setWake(answered ? wakeReader.wakeGate : nil, phrase: wakeReader.wakePhrase)
             setSessions(answered ? wakeReader.sessions : [], answering: answered)
         }
@@ -163,7 +178,7 @@ final class NovaIntegration: ObservableObject {
         }
         NovaIntegrationLog.note("wake gate \(on ? "on" : "off")")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            MainActor.assumeIsolated { self?.refreshWake() }
+            MainActor.assumeIsolated { self?.refreshWake(force: true) }
         }
     }
 

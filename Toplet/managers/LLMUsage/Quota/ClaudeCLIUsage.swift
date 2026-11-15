@@ -27,7 +27,16 @@ struct ClaudeAccountStatus: Decodable, Equatable {
 /// never show up as agent sessions or trigger your hooks.
 enum ClaudeCLIUsage {
     /// Your plan limits (`claude -p /usage`). nil when `claude` is missing, not signed in, or the output changed.
-    static func fetchLimits() async -> ClaudeCLIUsagePayload? {
+    /// The Usage tab, the agents dashboard and Settings › Nova all ask for these: callers at the same time share one
+    /// `claude` run, and a good reading younger than `maxAge` seconds is reused (pass 0 to always run it afresh).
+    static func fetchLimits(maxAge: TimeInterval = limitsReuseWindow) async -> ClaudeCLIUsagePayload? {
+        await sharedLimits.value(maxAge: maxAge)
+    }
+
+    /// How long a good limits reading is reused before `claude` runs again.
+    static let limitsReuseWindow: TimeInterval = 20
+
+    private static let sharedLimits = SharedFetch<ClaudeCLIUsagePayload> {
         guard let out = await run(["-p", "/usage", "--setting-sources", "", "--strict-mcp-config"]) else { return nil }
         return ClaudeCLIUsagePayload.parse(out)
     }

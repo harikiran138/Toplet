@@ -28,4 +28,5 @@ run usage-wording  "$HERE/UsageWordingTests.swift" "$HERE/DefaultsStub.swift" \
 run game-boards    "$HERE/GameBoardsTests.swift"   "$APP/managers/Games/NotchGameBoards.swift"
 run clock-rules    "$HERE/ClockRulesTests.swift"   "$APP/managers/Clock/ClockRules.swift"
 run ship-mood      "$HERE/ShipMoodTests.swift"     "$APP/managers/Ship/ShipMood.swift"
+run shared-fetch   "$HERE/SharedFetchTests.swift"  "$APP/managers/LLMUsage/Quota/SharedFetch.swift"
 exit $status
