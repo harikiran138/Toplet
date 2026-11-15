@@ -63,7 +63,6 @@ public final class CompanionModel: ObservableObject {
     @Published public var isHoveringPill = false { didSet { if isHoveringPill { noteInteraction() } } }
     /// The size and screen point where a corner drag began (screen coordinates, so the
     /// panel moving while it resizes does not skew the drag).
-    var resizeStart: (scale: Double, point: CGPoint)?
     private var didAutoStart = false
     // Housekeeping: when the details last mattered, whether the person closed them, and the voice-focus repair.
     private var lastInteraction = Date()
@@ -275,14 +274,6 @@ public final class CompanionModel: ObservableObject {
         }
         if !isExpanded { lastUserClosed = Date() }
         noteInteraction()
-    }
-
-    /// Switches between the full pill and the shorter one-line pill. Going mini folds the details away.
-    public func toggleMini() {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-            settings.miniMode.toggle()
-            if settings.miniMode { isExpanded = false }
-        }
     }
 
     func housekeep(now: Date = Date()) {
@@ -1015,17 +1006,6 @@ public final class CompanionModel: ObservableObject {
 
     /// Claude's voice level for the face's mouth, from the meter (already rounded).
     public var voiceLevel: Double { parlar.phase == .speaking ? (levels.last ?? 0) : 0 }
-
-    /// Corner drag: out (left and down, away from the menu bar corner the pill is pinned to)
-    /// grows, in shrinks. 300 points of travel is one whole size step of 1.0.
-    public func resizeDragChanged(mouse: CGPoint) {
-        if resizeStart == nil { resizeStart = (settings.companionScale, mouse) }
-        guard let start = resizeStart else { return }
-        let travel = ((start.point.x - mouse.x) + (start.point.y - mouse.y)) / 2
-        settings.setScale(start.scale + travel / 300)
-    }
-
-    public func resizeDragEnded() { resizeStart = nil }
 
     /// Asks the app to show the approval dialog for the managed session's refused calls.
     public var reviewApprovals: () -> Void = {}

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The details on their own (Now, Changes, Talk, Run), without the pill, for an app that shows Nova somewhere
 /// else, such as Toplet's notch. Words Nova heard while no session was listening are offered here too, so they
-/// can still be resent. Added in NovaKit for Toplet; harmless for Nova.app, which keeps using `CompanionView`.
+/// can still be resent. Added in NovaKit for Toplet; the old pill window (`CompanionView`) was removed on 2026-11-15.
 public struct DetailsPanel: View {
     @ObservedObject var model: CompanionModel
     var onOpenSettings: () -> Void
