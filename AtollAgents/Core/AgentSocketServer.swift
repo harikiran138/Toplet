@@ -171,7 +171,10 @@ final class AgentSocketServer {
         }
         socketIno = st.st_ino; socketDev = st.st_dev
 
-        guard listen(fd, 32) == 0 else { let e = errno; close(fd); unlink(socketPath); throw AgentServerError.posix("listen", e) }
+        // The accept queue must hold as many clients as the server allows. On a Unix socket macOS refuses a connect
+        // once the queue is full, and the hook fails open (by design), so a burst larger than the queue lost events
+        // without a trace while the accept loop caught up. The kernel caps the value at kern.ipc.somaxconn.
+        guard listen(fd, Int32(clamping: max(limits.maxConnections, 32))) == 0 else { let e = errno; close(fd); unlink(socketPath); throw AgentServerError.posix("listen", e) }
 
         listenFD = fd
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)

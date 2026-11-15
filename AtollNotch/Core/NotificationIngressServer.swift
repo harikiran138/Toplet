@@ -175,7 +175,10 @@ final class NotificationIngressServer {
         }
         socketIno = st.st_ino; socketDev = st.st_dev
 
-        guard listen(fd, 32) == 0 else { let e = errno; close(fd); unlink(socketPath); throw NotificationIngressError.posix("listen", e) }
+        // The accept queue must hold as many clients as the server allows: on a Unix socket macOS refuses a connect
+        // once the queue is full, so a burst larger than it lost sends while the accept loop caught up (the same
+        // fix as AgentSocketServer). The kernel caps the value at kern.ipc.somaxconn.
+        guard listen(fd, Int32(clamping: max(limits.maxConnections, 32))) == 0 else { let e = errno; close(fd); unlink(socketPath); throw NotificationIngressError.posix("listen", e) }
 
         listenFD = fd
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
