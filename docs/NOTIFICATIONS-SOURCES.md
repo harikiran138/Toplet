@@ -1,5 +1,9 @@
 # Notch notifications: sources, what works, what does not
 
+> **Status, 2026-11-15:** this layer is built and tested on its own but is **not wired into Toplet yet**. Nothing in the
+> app opens `~/.atoll/run/notify.sock`, so `scripts/atoll-notify` always reports that Toplet is not running. The plan for
+> wiring it (through the closed-notch event arbiter) is in `docs/NOTCH-PRIORITY.md` section 6.
+
 Scope: the queue, ingestion and facade layer in `AtollNotch/Core` (`NotificationQueue.swift`, `NotificationIngress*.swift`,
 `NotchNotificationCenter.swift`, `NotificationAdapters*.swift`) and the `scripts/atoll-notify` command. Companion to
 `docs/NOTIFICATIONS-IDLE-AUDIT.md` (sections 4, 5, 7.2, 7.5, 7.6 T3, T8, T10). Nothing under `Toplet/` is touched yet:

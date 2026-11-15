@@ -3,6 +3,10 @@
 #
 # Atoll (DynamicIsland), GPL-3.0-or-later. Copyright (C) 2024-2026 Atoll Contributors.
 #
+# STATUS (2026-11-15): Toplet does not open this socket yet. The receiving side (AtollNotch/Core NotchNotificationCenter
+# and NotificationIngressServer) is built and tested on its own but not wired into the app, so every send currently ends
+# in the "not running" hint below. See docs/NOTIFICATIONS-SOURCES.md.
+#
 # Talks to Atoll's private unix socket (default ~/.atoll/run/notify.sock, mode 0600, owner-only). POSIX sh, macOS
 # built-ins only (/usr/bin/nc, printf, head, tr). Every argument is treated as DATA: it is JSON-escaped and sent, never
 # passed to eval or to a shell. There is no network access.
@@ -190,7 +194,7 @@ if [ "$sensitive" = 1 ]; then json=$json',"sensitive":true'; fi
 json=$json'}'
 
 not_running() {
-    printf '%s: Atoll is not running or its notification listener is off (nothing was sent).\n' "$PROG" >&2
+    printf '%s: Toplet is not running or its notification listener is off (nothing was sent). Toplet does not open this listener yet.\n' "$PROG" >&2
     if [ "$strict" = 1 ]; then exit 3; fi
     exit 0
 }
