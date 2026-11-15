@@ -166,6 +166,15 @@ struct RecoveryTests {
         await model.answerWithBrain("what files are here")
         check(model.managed.folder == model.ownSessionFolder && model.hasOpenVoiceRun)
         model.managed.stop()
+        // The project session was set aside, not lost: choosing its folder again brings its lines back.
+        check(!model.managed.lines.contains { $0.text.contains("New session in project") })
+        model.managed.use(folder: project)
+        check(model.managed.lines.first?.text.contains("New session in project") == true)
+        check(model.managed.lines.last?.text.contains("Back in project") == true)
+        // Brand-new work in that folder never continues a set-aside session.
+        model.managed.use(folder: model.ownSessionFolder, parkingCurrent: true)
+        model.managed.prepareNew(in: project)
+        check(!model.managed.lines.contains { $0.text.contains("Back in project") })
     }
 
     @MainActor func stopEndsTheModelsTimers() {

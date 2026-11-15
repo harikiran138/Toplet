@@ -489,13 +489,14 @@ public final class CompanionModel: ObservableObject {
                 show(toast: "No Claude Code session took that, and Nova's Claude session is waiting for your approval in \(open.lastPathComponent), so Nova didn't send it there.", for: 6)
                 return
             }
-            // An idle one is left behind: the voice turn goes to Nova's private folder, or one project opened
-            // once (by you in Run, or by Nova for new work) would refuse every later question until a restart.
+            // An idle one is set aside (and picked up again when you choose its folder): the voice turn goes to
+            // Nova's private folder, or one project opened once (by you in Run, or by Nova for new work) would
+            // refuse every later question until a restart.
             NovaLog.voice.notice("leaving the idle project session for Nova's own folder to answer a spoken question")
         }
         if managed.folder?.standardizedFileURL != folder.standardizedFileURL {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            managed.use(folder: folder)
+            managed.use(folder: folder, parkingCurrent: true)
         }
         if managed.trustFolderConfig { managed.setTrust(false) } // voice never loads folder settings or MCP servers
         voiceRunAfter = managed.lines.last?.id

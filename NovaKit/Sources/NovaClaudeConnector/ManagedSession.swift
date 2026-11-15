@@ -124,9 +124,19 @@ public final class ManagedSession: ObservableObject {
         claudeBinary = ClaudeLocator.locate()
     }
 
-    public func use(folder: URL) {
+    /// A session set aside so a spoken question could be answered in Nova's own folder. Kept in memory only, and
+    /// picked up again when its folder is chosen, so answering a question never costs you a project conversation.
+    private var parked: (folder: URL, sessionID: String?, lines: [Line], totalCost: Double)?
+
+    /// Switches folder. `parkingCurrent` sets the session being left aside instead of dropping it;
+    /// `resumeParked` (the default) picks a set-aside session up again when its folder is chosen. Trust is never
+    /// carried over: a resumed session asks about the folder's settings again.
+    public func use(folder: URL, parkingCurrent: Bool = false, resumeParked: Bool = true) {
         guard folder != self.folder else { return }
         stop()
+        if parkingCurrent, let leaving = self.folder, sessionID != nil || !lines.isEmpty {
+            parked = (leaving, sessionID, lines, totalCost)
+        }
         self.folder = folder
         folderConfig = Self.inspect(folder: folder)
         trustFolderConfig = false
@@ -135,6 +145,16 @@ public final class ManagedSession: ObservableObject {
         lines = []
         pending = []
         totalCost = 0
+        if let kept = parked, kept.folder.standardizedFileURL == folder.standardizedFileURL {
+            parked = nil
+            if resumeParked {
+                sessionID = kept.sessionID
+                lines = kept.lines
+                totalCost = kept.totalCost
+                note("Back in \(folder.path.folderName). Your earlier session continues with your next message.")
+                return
+            }
+        }
         note("New session in \(folder.path.folderName). Nova starts it when you send the first message.")
     }
 
@@ -149,7 +169,8 @@ public final class ManagedSession: ObservableObject {
     /// A session nobody clicked to start never loads the folder's settings or MCP servers, even when
     /// you trusted them earlier for a session you started yourself.
     func prepareNew(in folder: URL) {
-        if folder != self.folder { use(folder: folder) } else { resetSession() }
+        // Brand-new work never continues a set-aside session.
+        if folder != self.folder { use(folder: folder, resumeParked: false) } else { resetSession() }
         setTrust(false)
     }
 
