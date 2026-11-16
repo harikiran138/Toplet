@@ -1,4 +1,5 @@
 import Defaults
+import NovaCore
 import NovaPermissions
 import NovaSettings
 import SwiftUI
@@ -93,6 +94,19 @@ struct NovaSettingsPage: View {
             }
 
             Section {
+                Picker("Answers from", selection: Binding(get: { integration.provider }, set: { integration.setProvider($0) })) {
+                    ForEach(NovaProvider.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .settingsHighlight(id: highlightID("Answers from"))
+                Text(integration.providerProblem ?? "Which model answers Nova's own questions when no session takes them. The same as saying “switch to Codex”. A session you opened yourself is never moved.")
+                    .font(.caption)
+                    .foregroundStyle(integration.providerProblem == nil ? Color.secondary : Color.orange)
+            } header: {
+                Text("Model")
+            }
+
+            Section {
                 Picker("Voice personality", selection: Binding(get: { integration.persona }, set: { integration.setPersona($0) })) {
                     ForEach(integration.personas, id: \.self) { Text($0.capitalized).tag($0) }
                 }
@@ -162,6 +176,7 @@ struct NovaSettingsPage: View {
         .onAppear {
             permissions.refresh()
             integration.refreshPersona()
+            integration.refreshProvider()
             integration.refreshWake()
         }
     }

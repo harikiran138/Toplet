@@ -1,0 +1,191 @@
+import Foundation
+
+/// The offline models behind the brain seam: two `llama-server` processes (llama.cpp, Metal) on 127.0.0.1,
+/// one chat model and one embedding model, both read from local GGUF files. `--offline` forbids any network
+/// access, so it works with no connection. Not Ollama: no daemon, no registry, no model manager.
+///
+/// Chat: Qwen3-4B-Instruct-2507 Q4_K_M (Apache-2.0, non-thinking, so no hidden reasoning delay).
+/// Embeddings: EmbeddingGemma-300M Q8_0. Both picked in NovaBench/docs/LOCAL_MODEL_PICK_2026-11-08.md and measured
+/// 10/10 in LOCAL_BRAIN_BENCHMARK_2026-11-08.md.
+public final class LlamaModels: LocalModels, @unchecked Sendable {
+    public struct Config: Sendable {
+        public var chatModel: URL
+        public var embedModel: URL
+        public var server: URL
+        public var chatPort = 58731
+        public var embedPort = 58732
+        /// Tokens of context for the chat model: enough for one tool spec and one request.
+        public var chatContext = 4096
+
+        public init(chatModel: URL, embedModel: URL, server: URL) {
+            self.chatModel = chatModel
+            self.embedModel = embedModel
+            self.server = server
+        }
+
+        public static let folder = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Toplet/nova-models")
+        public static let chatFile = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+        public static let embedFile = "embeddinggemma-300M-Q8_0.gguf"
+        static let serverPaths = ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+
+        /// The default setup when the runtime and both model files are on this Mac; nil when anything is missing.
+        public static func installed(fileManager fm: FileManager = .default) -> Config? {
+            let chat = folder.appendingPathComponent(chatFile), embed = folder.appendingPathComponent(embedFile)
+            guard let server = serverPaths.first(where: { fm.isExecutableFile(atPath: $0) }),
+                  complete(chat), complete(embed) else { return nil }
+            return Config(chatModel: chat, embedModel: embed, server: URL(fileURLWithPath: server))
+        }
+
+        /// A download still running leaves a partial file: only a file of the full published size counts as present.
+        static func complete(_ url: URL) -> Bool {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            return size >= (url.lastPathComponent == chatFile ? 2_497_281_120 : 333_590_944)
+        }
+    }
+
+    private let config: Config
+    private let session: URLSession
+    private let lock = NSLock()
+    private var chatProcess: Process?
+    private var embedProcess: Process?
+
+    public init(_ config: Config) {
+        self.config = config
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 30
+        c.waitsForConnectivity = false
+        session = URLSession(configuration: c)
+    }
+
+    deinit { stop() }
+
+    /// Stop both servers. Safe to call twice.
+    public func stop() {
+        lock.lock(); defer { lock.unlock() }
+        for p in [chatProcess, embedProcess] { if p?.isRunning == true { p?.terminate() } }
+        chatProcess = nil
+        embedProcess = nil
+    }
+
+    // MARK: servers
+
+    private func launch(model: URL, port: Int, extra: [String]) throws -> Process {
+        let p = Process()
+        p.executableURL = config.server
+        p.arguments = ["-m", model.path, "--host", "127.0.0.1", "--port", String(port), "--offline",
+                       "--no-webui", "-ngl", "99", "--parallel", "1"] + extra
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        return p
+    }
+
+    private func ensure(chat: Bool) async throws {
+        let port = chat ? config.chatPort : config.embedPort
+        if await healthy(port) { return }
+        try startIfNeeded(chat: chat)
+        // loading 2.5 GB from disk takes a few seconds the first time
+        for _ in 0..<120 {
+            if await healthy(port) { return }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        throw BrainError.unavailable
+    }
+
+    private func startIfNeeded(chat: Bool) throws {
+        lock.lock(); defer { lock.unlock() }
+        if chat {
+            guard chatProcess?.isRunning != true else { return }
+            chatProcess = try launch(model: config.chatModel, port: config.chatPort,
+                                     extra: ["--jinja", "-c", String(config.chatContext)])
+        } else {
+            guard embedProcess?.isRunning != true else { return }
+            embedProcess = try launch(model: config.embedModel, port: config.embedPort, extra: ["--embeddings"])
+        }
+    }
+
+    private func healthy(_ port: Int) async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
+        var r = URLRequest(url: url)
+        r.timeoutInterval = 1
+        guard let (_, resp) = try? await session.data(for: r) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    private func post(_ port: Int, _ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+        guard let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { throw BrainError.unavailable }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: r)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw BrainError.badReply }
+        return json
+    }
+
+    /// Load the chat model now with a one-word turn, so the first spoken request is not the one that waits for
+    /// the 2.5 GB file to load (22 s cold in the check, about 1.2 s warm). Failure is silent: the next real turn retries.
+    public func prewarm() async {
+        _ = try? await chat(system: "Reply with one word.", user: "hi", tools: [])
+    }
+
+    // MARK: LocalModels
+
+    public func embed(_ texts: [String]) async throws -> [[Double]] {
+        guard !texts.isEmpty else { return [] }
+        try await ensure(chat: false)
+        let json = try await post(config.embedPort, "/v1/embeddings", ["input": texts, "model": "embed"])
+        guard let rows = json["data"] as? [[String: Any]] else { throw BrainError.badReply }
+        let vectors = rows.sorted { ($0["index"] as? Int ?? 0) < ($1["index"] as? Int ?? 0) }
+            .compactMap { ($0["embedding"] as? [Double]) }
+        guard vectors.count == texts.count else { throw BrainError.badReply }
+        return vectors
+    }
+
+    public func chat(system: String, user: String, tools: [ToolSpec]) async throws -> ModelReply {
+        try await ensure(chat: true)
+        var body: [String: Any] = [
+            "model": "chat",
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
+            "temperature": 0, "max_tokens": tools.isEmpty ? 220 : 120,
+        ]
+        if !tools.isEmpty {
+            body["tools"] = tools.map(Self.schema)
+            body["tool_choice"] = "auto"
+        }
+        let json = try await post(config.chatPort, "/v1/chat/completions", body)
+        guard let message = ((json["choices"] as? [[String: Any]])?.first?["message"]) as? [String: Any] else {
+            throw BrainError.badReply
+        }
+        let text = (message["content"] as? String) ?? ""
+        guard let call = (message["tool_calls"] as? [[String: Any]])?.first,
+              let fn = call["function"] as? [String: Any], let name = fn["name"] as? String else {
+            return ModelReply(text: text)
+        }
+        return ModelReply(function: name, args: Self.arguments(fn["arguments"]), text: text)
+    }
+
+    /// The tool as the chat template wants it (OpenAI function schema).
+    static func schema(_ spec: ToolSpec) -> [String: Any] {
+        let props = spec.params.mapValues { ["type": $0] }
+        return ["type": "function", "function": [
+            "name": spec.functionName, "description": spec.description,
+            "parameters": ["type": "object", "properties": props, "required": spec.params.keys.sorted()],
+        ] as [String: Any]]
+    }
+
+    /// Arguments arrive as a JSON string or an object; values of any type become the strings the tools take.
+    static func arguments(_ raw: Any?) -> [String: String] {
+        var object = raw as? [String: Any]
+        if object == nil, let s = raw as? String, let d = s.data(using: .utf8) {
+            object = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        }
+        var out: [String: String] = [:]
+        for (k, v) in object ?? [:] {
+            if let s = v as? String { out[k] = s }
+            else if let n = v as? NSNumber { out[k] = n.stringValue }
+        }
+        return out
+    }
+}

@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import Combine
 import NovaActivityMonitor
 import NovaClaudeConnector
+import NovaBrain
 import NovaCompanionUI
 import NovaConversation
 import NovaCore
@@ -68,7 +69,18 @@ public final class NovaHost {
                                sessions: sessions, emotion: emotion, settings: settings, permissions: permissions,
                                git: git, managed: managed, engine: engine, turns: turns, memory: memory,
                                events: UtteranceLog(storeURL: UtteranceLog.defaultStoreURL))
+        // The offline brain: Qwen3-4B (chat) and EmbeddingGemma (router) run by llama.cpp from local files, no network.
+        // Only when the runtime and both model files are on this Mac; switch off with `defaults write ... nova.offlineBrain -bool NO`.
+        if UserDefaults.standard.object(forKey: "nova.offlineBrain") as? Bool ?? true, let config = LlamaModels.Config.installed() {
+            let models = LlamaModels(config)
+            localModels = models
+            model.setBrain(SecondBrain(models: models))
+            Task.detached(priority: .utility) { await models.prewarm() }
+        }
     }
+
+    /// The offline models, when set up; stopped with Nova.
+    private var localModels: LlamaModels?
 
     /// Starts Nova unless another Nova (the old app, or another host) holds the lock; then nothing starts, so
     /// two Novas never both steer voice focus.
@@ -120,6 +132,7 @@ public final class NovaHost {
         isRunning = false
         phraseTask?.cancel()
         phraseTask = nil
+        localModels?.stop()
         hotKey = nil
         detailsPanel?.orderOut(nil)
         detailsPanel = nil

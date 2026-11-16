@@ -51,7 +51,7 @@ let package = Package(
             name: "NovaHost",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaEmotion", "NovaConversation", "NovaClaudeConnector",
-                "NovaSessionManager", "NovaActivityMonitor", "NovaCompanionUI", "NovaSettings", "NovaPermissions",
+                "NovaSessionManager", "NovaActivityMonitor", "NovaCompanionUI", "NovaSettings", "NovaPermissions", "NovaBrain",
             ]
         ),
         // Read-only command-line checks (--probe, --turn-report, ...) that Nova.app used to carry.
@@ -59,7 +59,7 @@ let package = Package(
             name: "NovaCLI",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools", "NovaBrain",
             ]
         ),
         // Run with `swift run NovaSelfTest` (see the file's header for why it is not a test target).

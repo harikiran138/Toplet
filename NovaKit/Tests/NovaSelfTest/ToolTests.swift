@@ -78,6 +78,7 @@ struct ToolTests {
         phrasesAreExactAndSafeOnly()
         await localTurnsRunTheToolAndSpeak()
         await voiceWithNoSessionAsksNovasOwnClaude()
+        await claudeFirstSkipsTheBrain()
         await unclaimedTurnsGoToTheBrain()
         await theGateTakesOnlySureSafeCommands()
         await everydayToolsReadAndActSafely()
@@ -290,7 +291,27 @@ struct ToolTests {
         check(calls.count == before) // a read-only Nova (snapshots) never acts
     }
 
+    @MainActor func claudeFirstSkipsTheBrain() async {
+        UserDefaults.standard.removeObject(forKey: CompanionModel.claudeFirstKey) // the default: Claude first
+        var calls: [[String]] = []
+        let parlar = ParlarClient(pathOverride: { "/nonexistent" })
+        parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
+        let model = SafetyTests.makeModel(readOnly: false, parlar: parlar)
+        let mac = FakeMac()
+        model.mac = mac
+        let fake = FakeModels()
+        model.brain = SecondBrain(models: fake)
+        fake.reply = ModelReply(function: "volume_set", args: ["level": "20"])
+        check(model.claudeFirst)
+        await model.answerAsk(9, "turn it down to twenty percent") // the gate never holds a turn for the local model
+        check(calls.last == ["verdict", "9", "pass"] && mac.commands.isEmpty)
+        await model.answerWithBrain("turn it down to twenty percent") // no session took it: Claude, not the brain
+        check(mac.commands.isEmpty && !calls.contains(["speak", "Volume set to 20."]))
+    }
+
     @MainActor func unclaimedTurnsGoToTheBrain() async {
+        UserDefaults.standard.set(false, forKey: CompanionModel.claudeFirstKey) // the local-router mode under test
+        defer { UserDefaults.standard.removeObject(forKey: CompanionModel.claudeFirstKey) }
         var calls: [[String]] = []
         let parlar = ParlarClient(pathOverride: { "/nonexistent" })
         parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }
@@ -312,6 +333,8 @@ struct ToolTests {
     }
 
     @MainActor func theGateTakesOnlySureSafeCommands() async {
+        UserDefaults.standard.set(false, forKey: CompanionModel.claudeFirstKey) // the local-router mode under test
+        defer { UserDefaults.standard.removeObject(forKey: CompanionModel.claudeFirstKey) }
         var calls: [[String]] = []
         let parlar = ParlarClient(pathOverride: { "/nonexistent" })
         parlar.ctlOverride = { args, _ in calls.append(args); return (true, "") }

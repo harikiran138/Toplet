@@ -64,7 +64,6 @@ struct NotchNovaView: View {
                     NovaMeterView(levels: frame.levels, accent: accent)
                         .frame(height: 16)
                     NovaVoiceModeRow(accent: accent)
-                    NovaSessionsMenu(accent: accent)
                 }
             }
             controls(frame, accent: accent)
@@ -315,14 +314,14 @@ struct NovaVoiceModeRow: View {
     let accent: Color
     private let refresh = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
+    /// Three rows on one grid: a fixed label column (4 pt grid, 44 pt wide) and the choices left-aligned beside it.
+    /// Model (who answers), Style (personality), Voice (which session hears you, and the wake word).
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                NovaPersonaRow(accent: accent)
-                NovaWakeButton(accent: accent)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                NovaPersonaRow(accent: accent)
+        VStack(alignment: .leading, spacing: 4) {
+            row("Model") { NovaProviderRow(accent: accent) }
+            row("Style") { NovaPersonaRow(accent: accent) }
+            row("Voice") {
+                NovaSessionsMenu(accent: accent)
                 NovaWakeButton(accent: accent)
             }
         }
@@ -330,8 +329,21 @@ struct NovaVoiceModeRow: View {
         .onReceive(refresh) { _ in refreshAll() }
     }
 
+    private func row<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.5))
+                .frame(width: 36, alignment: .leading)
+                .accessibilityHidden(true)
+            content()
+            Spacer(minLength: 0)
+        }
+    }
+
     private func refreshAll() {
         integration.refreshPersona()
+        integration.refreshProvider()
         integration.refreshWake()
     }
 }
@@ -386,6 +398,28 @@ struct NovaSessionsMenu: View {
         .help("Choose which Claude session hears your voice")
         .onAppear { integration.refreshWake() }
         .onReceive(refresh) { _ in integration.refreshWake() }
+    }
+}
+
+/// Claude, Codex, Local: which model answers Nova's own questions; the current one is lit. The same setting as
+/// saying "switch to Codex". A choice that can't be used (Codex missing, no local model) says why in the tooltip.
+struct NovaProviderRow: View {
+    @ObservedObject private var integration = NovaIntegration.shared
+    let accent: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(NovaProvider.allCases, id: \.self) { choice in
+                let isOn = choice == integration.provider
+                Button { integration.setProvider(choice) } label: {
+                    NovaPill(text: choice.label, isOn: isOn, accent: accent)
+                }
+                .buttonStyle(.plain)
+                .help(integration.providerProblem ?? "Answer Nova's own questions with \(choice.spokenName)")
+                .accessibilityLabel("Answers from \(choice.spokenName)")
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
     }
 }
 

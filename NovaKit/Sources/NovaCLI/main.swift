@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import NovaActivityMonitor
+import NovaBrain
 import NovaClaudeConnector
 import NovaCompanionUI
 import NovaConversation
@@ -238,6 +239,26 @@ if args.contains("--build-info") {
 } else if let i = args.firstIndex(of: "--publish-rate") {
     MainActor.assumeIsolated { Modes.publishRate(seconds: number(after: i, default: 10)) }
     app.run()
+} else if let i = args.firstIndex(of: "--codex-ask"), args.count > i + 1 {
+    // One question to Codex the way Nova's own session asks it (read-only, private folder). Prints the answer.
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nova-codex-check", isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    Task {
+        let first = await CodexTurn.ask(args[i + 1], folder: folder)
+        print("answer: \(first.text)\nthread: \(first.threadID ?? "none")\nerror: \(first.error ?? "none")")
+        if args.contains("--follow-up"), let id = first.threadID {
+            let second = await CodexTurn.ask("What was my previous question, in five words?", folder: folder, resume: id)
+            print("follow-up: \(second.text) | error: \(second.error ?? "none")")
+        }
+        exit(first.error == nil ? 0 : 1)
+    }
+    app.run()
+} else if args.contains("--brain-check") {
+    // Offline brain check: read-only. Runs spoken requests through the router and the chat model and prints the
+    // tool and arguments chosen; nothing is executed.
+    let go = BrainCheck()
+    Task { await go.run(); exit(go.failed == 0 ? 0 : 1) }
+    app.run()
 } else if args.contains("--metrics") {
     MainActor.assumeIsolated { Modes.metricsReport() }
 } else if args.contains("--turn-report") {
@@ -247,6 +268,58 @@ if args.contains("--build-info") {
     MainActor.assumeIsolated { Modes.snapshot(path: args[i + 1], expanded: args.contains("--expanded"), seconds: seconds) }
     app.run()
 } else {
-    print("usage: NovaCLI --probe [s] | --turn-report | --metrics | --publish-rate [s] | --snapshot out.png [--expanded] [s] | --managed-probe <folder> <prompt> [model] | --build-info")
+    print("usage: NovaCLI --probe [s] | --turn-report | --metrics | --brain-check | --publish-rate [s] | --snapshot out.png [--expanded] [s] | --managed-probe <folder> <prompt> [model] | --build-info")
     exit(64)
+}
+
+
+/// The `--brain-check` cases: (what is said, tool expected or nil for "not a Mac command", an argument that must appear).
+final class BrainCheck: @unchecked Sendable {
+    var failed = 0
+    let cases: [(String, String?, String?)] = [
+        ("could you launch the Notes app", "app.open", "notes"), ("shut down Slack for me", "app.quit", "slack"),
+        ("bring Safari to the front", "app.focus", "safari"), ("which programs are running", "apps.list", nil),
+        ("set the sound to 35 percent", "volume.set", "35"), ("how loud is it right now", "volume.get", nil),
+        ("what shortcuts are there", "shortcuts.list", nil), ("kick off my Morning Summary shortcut", "shortcut.run", "morning"),
+        ("how much charge does the laptop have", "battery.status", nil), ("am I connected to wifi", "wifi.status", nil),
+        ("start a ten minute timer", "timer.start", "10"), ("kill the timer", "timer.cancel", nil),
+        ("what's left on my timer", "timer.list", nil), ("go to wikipedia.org", "link.open", "wikipedia"),
+        ("search the web for best biryani in hyderabad", "web.search", "biryani"), ("skip this song", "music.control", "next"),
+        ("do not disturb on", "focus.set", nil), ("tell me the time", "clock.now", nil),
+        ("how hard is the cpu working", "system.cpu", nil), ("is the ram nearly full", "system.memory", nil),
+        ("how much storage is left", "system.disk", nil), ("how long since the last reboot", "system.uptime", nil),
+        ("what is hogging the processor", "system.busiest", nil), ("read out my clipboard", "clipboard.read", nil),
+        ("copy the words see you at noon to the clipboard", "clipboard.write", "noon"),
+        ("what is on my calendar this afternoon", "calendar.today", nil), ("anything scheduled for tomorrow", "calendar.tomorrow", nil),
+        ("when is my next appointment", "calendar.next", nil), ("read my to do reminders", "reminders.list", nil),
+        ("remind me to renew the passport tomorrow at 9am", "reminder.create", "passport"),
+        ("add lunch with Ravi to the calendar on friday at 1pm", "calendar.add", "ravi"),
+        ("find the file named thesis draft", "file.find", "thesis"), ("open my tax return document", "file.open", "tax"),
+        ("show the lease agreement in finder", "file.reveal", "lease"),
+        ("write an email to Asha saying I will join late", "mail.draft", "asha"),
+        ("what is the capital of france", nil, nil), ("explain how a binary tree works", nil, nil),
+    ]
+
+    func run() async {
+        guard let config = LlamaModels.Config.installed() else { print("models or llama-server missing"); failed = 99; return }
+        let models = LlamaModels(config)
+        let brain = SecondBrain(models: models, apps: ["Notes", "Slack", "Safari", "Spotify", "Google Chrome"])
+        let t0 = Date()
+        let up = await brain.warm()
+        print(String(format: "router ready: %@ (%.1f s)", up ? "yes" : "NO", Date().timeIntervalSince(t0)))
+        var correct = 0, total = 0.0
+        for (text, tool, must) in cases {
+            let s = Date()
+            let d = await brain.decide(text)
+            let dt = Date().timeIntervalSince(s)
+            total += dt
+            let got = d.call?.tool
+            let argText = (d.call?.args.values.joined(separator: " ") ?? "").lowercased()
+            let ok = got == tool && (must == nil || argText.contains(must!))
+            if ok { correct += 1 } else { failed += 1 }
+            print(String(format: "%@ %.2fs %@ -> %@ %@ [%@]", ok ? "PASS" : "FAIL", dt, text, got ?? "none", argText, d.step.rawValue))
+        }
+        print(String(format: "%d/%d correct, %.2f s average", correct, cases.count, total / Double(cases.count)))
+        models.stop()
+    }
 }

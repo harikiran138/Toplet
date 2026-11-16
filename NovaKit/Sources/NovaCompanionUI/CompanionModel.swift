@@ -463,6 +463,16 @@ public final class CompanionModel: ObservableObject {
         guard !isReadOnly else { return }
         // Only real requests start a Claude turn on your plan: "okay", "yeah", a fragment or small talk never do.
         guard Self.worthAskingClaude(text) else { return }
+        switch NovaProvider.current {
+        case .codex:
+            askCodex(text)
+            return
+        case .local:
+            show(toast: "The local model isn't set up on this Mac, so Nova can't answer that offline.", for: 5)
+            return
+        case .claude:
+            break
+        }
         guard settings.askClaudeWhenNoSession else {
             show(toast: "No Claude Code session is listening. Open one, or switch on “Ask Claude when no session listens” in Settings › Nova.", for: 6)
             return
@@ -496,6 +506,58 @@ public final class CompanionModel: ObservableObject {
         managed.send(text + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)")
         // Claude Code missing or failing to start never flips isRunning, so no run would end to report it.
         if !managed.isRunning { finishVoiceRun() }
+    }
+
+    /// The Codex thread of Nova's own session, so a follow-up question continues it.
+    var codexThread: String?
+    private var codexRunning = false
+
+    /// Ask Codex (the signed-in `codex` tool, read-only, in Nova's private folder) and say its answer.
+    func askCodex(_ text: String) {
+        guard !isReadOnly, Self.worthAskingClaude(text) else { return }
+        guard !codexRunning else {
+            show(toast: "Codex is still answering. Say it again in a moment.", for: 5)
+            return
+        }
+        codexRunning = true
+        show(toast: "Asking Codex.", for: 4)
+        let folder = ownSessionFolder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let prompt = text + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)"
+        let thread = codexThread
+        Task { [weak self] in
+            let reply = await CodexTurn.ask(prompt, folder: folder, resume: thread)
+            await MainActor.run {
+                guard let self else { return }
+                self.codexRunning = false
+                if let id = reply.threadID { self.codexThread = id }
+                guard reply.error == nil, !reply.text.isEmpty else {
+                    let why = reply.error ?? "Codex had nothing to say to that."
+                    self.show(toast: why, for: 6)
+                    Task { await self.parlar.speak(why) }
+                    return
+                }
+                self.show(toast: reply.text, for: 15)
+                Task { await self.parlar.speak(String(reply.text.prefix(500))) }
+            }
+        }
+    }
+
+    /// Make `provider` answer Nova's own questions. Nil on success, or why it can't be chosen (said to you, not thrown).
+    /// A button and the spoken "switch to Codex" both come here.
+    @discardableResult
+    public func chooseProvider(_ provider: NovaProvider) -> String? {
+        if provider == .local, brain == nil { return "The local model isn't set up on this Mac." }
+        if provider == .codex, CodexTurn.locate() == nil { return "Codex isn't installed here." }
+        NovaProvider.current = provider
+        return nil
+    }
+
+    /// "switch to Codex" and friends: Nova's own answers come from that model from now on.
+    func switchProvider(to provider: NovaProvider) async {
+        let say = chooseProvider(provider) ?? "Okay. Nova's own answers now come from \(provider.spokenName)."
+        show(toast: say, for: 5)
+        await parlar.speak(say)
     }
 
     /// A question or an instruction of at least three words; everything else stays on your Mac.
@@ -698,7 +760,7 @@ public final class CompanionModel: ObservableObject {
         toolPhrases = ToolPhrase.sentences(apps: apps)
         // Exact Mac commands (open Safari, volume 30) run without any model. Offline mode and the gate need a
         // brain, and there is none (nil since 2026-11-14, set by tests only): every other turn goes to Claude.
-        let modes = brain == nil ? [] : Array(Self.modePhrases.keys)
+        let modes = (brain == nil ? [] : Array(Self.modePhrases.keys)) + Array(NovaProvider.phrases.keys)
         await parlar.setLocalSentences((Array(toolPhrases.keys) + modes).sorted(), file: localSentencesFile)
         guard let brain else {
             await parlar.setGate(ms: 0)
@@ -716,6 +778,9 @@ public final class CompanionModel: ObservableObject {
     /// code behind the seam stays tested.
     var brain: SecondBrain?
 
+    /// Set the brain (the offline local models, from the host). Nil leaves every turn to Claude.
+    public func setBrain(_ brain: SecondBrain?) { self.brain = brain }
+
     /// A turn no Claude session took: the second brain picks a safe Mac tool, or says it can't.
     /// Risky tools still need an approval voice doesn't have yet, so they are declined here.
     /// `claudeIsThere`: the turn was taken from Claude by the gate, so one the brain can't finish
@@ -727,8 +792,10 @@ public final class CompanionModel: ObservableObject {
             return
         }
         pendingApproval = nil // a question answers only the very next turn
-        guard let brain else {
-            // No Claude Code session took the turn (and there is no brain): Nova asks Claude itself, on your account.
+        // Claude first: with Claude chosen and reachable, Nova's own Claude session answers, never the local model.
+        // The brain is only the fallback (offline, usage limit) or what you chose (Local, Codex).
+        guard let brain, !claudeFirst else {
+            // No Claude Code session took the turn: Nova asks Claude itself, on your account.
             askOwnSession(text)
             return
         }
@@ -738,6 +805,20 @@ public final class CompanionModel: ObservableObject {
             return
         }
         guard let call = decision.call else {
+            // You chose Codex or the local model for Nova's own answers: a request no Mac tool fits goes there.
+            switch NovaProvider.current {
+            case .codex:
+                if Self.worthAskingClaude(text) { askCodex(text) } // "okay" and fragments get no reply
+                return
+            case .local:
+                if let answer = await brain.answer(text) {
+                    show(toast: answer, for: 20)
+                    await parlar.speak(SecondBrain.spoken(answer))
+                    return
+                }
+            case .claude:
+                break
+            }
             // Claude can't answer and no Mac tool fits: the local model answers questions (code is shown, not run)
             if fallback.reason != nil, decision.step == .router, let answer = await brain.answer(text) {
                 show(toast: answer, for: 20)
@@ -864,6 +945,15 @@ public final class CompanionModel: ObservableObject {
         await parlar.speak(result.say)
     }
 
+    /// Claude is Nova's chosen provider and can answer now: Claude gets every turn before the local model.
+    /// On by default (owner, 2026-11-16); `defaults write app.toplet.Toplet nova.claudeFirst -bool NO` brings back the
+    /// local router taking short Mac commands before Claude.
+    var claudeFirst: Bool {
+        (UserDefaults.standard.object(forKey: Self.claudeFirstKey) as? Bool ?? true)
+            && NovaProvider.current == .claude && fallback.reason == nil
+    }
+    static let claudeFirstKey = "nova.claudeFirst"
+
     /// How long parlar holds a short turn for Nova's verdict; Nova answers well inside it or passes.
     static let gateHoldMs = 400
 
@@ -880,11 +970,14 @@ public final class CompanionModel: ObservableObject {
             }
             pendingApproval = nil // a new request instead of an answer cancels the question
         }
-        guard let brain else { // no local brain: every turn is Claude's
+        guard let brain, !claudeFirst else { // no local brain, or Claude chosen and reachable: every turn is Claude's
             await parlar.verdict(id, take: false)
             return
         }
-        if fallback.reason != nil { // Claude can't answer: Nova takes every short turn and says what it can't do
+        // Claude can't answer, or you chose Codex or the local model for Nova's answers: Nova takes every turn it is
+        // offered and answers it itself, so the switch changes who replies, not only which turns nobody took.
+        // (A session you opened yourself no longer hears you until you switch back to Claude.)
+        if fallback.reason != nil || NovaProvider.current != .claude {
             await parlar.verdict(id, take: true)
             await answerWithBrain(text)
             return
@@ -901,6 +994,10 @@ public final class CompanionModel: ObservableObject {
     func runLocal(_ text: String) async {
         guard !isReadOnly else { return }
         pendingApproval = nil // any other command cancels a waiting question
+        if let provider = NovaProvider.phrases[ToolPhrase.key(text)] {
+            await switchProvider(to: provider)
+            return
+        }
         if brain != nil, let on = Self.modePhrases[ToolPhrase.key(text)] {
             updateFallback { $0.manual = on }
             return

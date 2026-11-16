@@ -204,6 +204,7 @@ public actor SecondBrain {
     /// The tools the router can pick. Only these are offered to the local model.
     static let specs: [ToolSpec] = [
         ToolSpec(tool: "app.open", description: "Open or switch to an app", params: ["name": "string"]),
+        ToolSpec(tool: "app.focus", description: "Bring an app that is already open to the front", params: ["name": "string"]),
         ToolSpec(tool: "app.quit", description: "Quit an open app", params: ["name": "string"]),
         ToolSpec(tool: "apps.list", description: "Say which apps are open"),
         ToolSpec(tool: "volume.set", description: "Set the output volume, 0 to 100", params: ["level": "integer"]),
@@ -226,6 +227,7 @@ public actor SecondBrain {
         ToolSpec(tool: "system.uptime", description: "Say how long the Mac has been on"),
         ToolSpec(tool: "system.busiest", description: "Say which apps use the most processor"),
         ToolSpec(tool: "clipboard.read", description: "Read the clipboard text out loud"),
+        ToolSpec(tool: "clipboard.write", description: "Put the given text on the clipboard, replacing what was there", params: ["text": "string"]),
         ToolSpec(tool: "calendar.today", description: "Say today's calendar"),
         ToolSpec(tool: "calendar.tomorrow", description: "Say tomorrow's calendar"),
         ToolSpec(tool: "calendar.next", description: "Say the next meeting"),
@@ -242,6 +244,8 @@ public actor SecondBrain {
     static let examples: [String: [String]] = [
         "app.open": ["open safari", "launch notes", "switch to slack", "bring up the calendar app", "start spotify",
                      "pull up the mail app", "can you open chrome"],
+        // only "already open, bring it forward" wording: launch and open phrases belong to app.open
+        "app.focus": ["bring slack to the front", "put the mail window already open on top", "raise the notes window to the top"],
         // app names appear in open and quit examples alike, so the verb decides, not the name
         "app.quit": ["quit notes", "close the mail app", "exit slack", "shut the spotify app"],
         "apps.list": ["what apps are open", "which apps are running", "what's running right now"],
@@ -267,6 +271,8 @@ public actor SecondBrain {
         "system.disk": ["how much disk space is left", "how full is my storage", "how much free space do i have"],
         "system.uptime": ["how long has my mac been on", "when did i last restart"],
         "system.busiest": ["which app is slowing my mac", "what's using the most cpu", "which apps are using the processor"],
+        "clipboard.write": ["copy this to my clipboard: see you at five", "put hello world on the clipboard",
+                            "copy the text meeting at noon"],
         "clipboard.read": ["what's on my clipboard", "read my clipboard", "what did i copy"],
         "file.find": ["find my resume", "where is the budget spreadsheet", "search my files for the invoice"],
         "file.open": ["open the quarterly report document", "open my resume pdf", "open the file called notes",

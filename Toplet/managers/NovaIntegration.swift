@@ -105,6 +105,22 @@ final class NovaIntegration: ObservableObject {
         if now != persona { persona = now }
     }
 
+    /// Which model answers Nova's own questions (Claude, Codex or the local model). A button or the spoken
+    /// "switch to Codex" changes it; both write `NovaProvider.current`, so it is re-read like the personality.
+    @Published private(set) var provider = NovaProvider.current
+    /// Why the last button press was refused (Codex not installed, no local model), until the next change.
+    @Published private(set) var providerProblem: String?
+
+    func refreshProvider() {
+        if NovaProvider.current != provider { provider = NovaProvider.current }
+    }
+
+    func setProvider(_ choice: NovaProvider) {
+        providerProblem = host.model.chooseProvider(choice)
+        provider = NovaProvider.current
+        NovaIntegrationLog.note("provider set")
+    }
+
     /// parlard's wake gate: true listens only after the wake phrase, false is always listening, nil when the running
     /// parlar has no wake gate (stock parlar), and then the switch is hidden.
     @Published private(set) var wakeGate: Bool?

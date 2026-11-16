@@ -10,6 +10,7 @@ final class FakeModels: LocalModels, @unchecked Sendable {
     var failing = false
     static let axes: [(String, [String])] = [
         ("app.open", ["open", "launch", "switch", "bring", "start", "pull up", "chrome"]),
+        ("app.focus", ["to the front", "already open", "to the top"]),
         ("app.quit", ["quit", "close", "exit", "shut"]),
         ("apps.list", ["running", "apps are open"]),
         ("volume.set", ["louder", "lower", "volume 30", "fifty", "mute", "turn it", "down"]),
@@ -32,6 +33,7 @@ final class FakeModels: LocalModels, @unchecked Sendable {
         ("system.uptime", ["been on", "restart"]),
         ("system.busiest", ["slowing", "most cpu", "apps are using"]),
         ("clipboard.read", ["clipboard", "copy"]),
+        ("clipboard.write", ["to my clipboard", "on the clipboard", "copy the text"]),
         ("file.find", ["find my", "where is the", "search my files"]),
         ("file.open", ["quarterly", "resume pdf", "file called", "document", "spreadsheet", "slides", "plan doc"]),
         ("file.reveal", ["finder", "on disk", "reveal"]),
