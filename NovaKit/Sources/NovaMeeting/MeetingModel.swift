@@ -9,7 +9,8 @@ public struct MeetingSegment: Codable, Sendable, Equatable {
     public var isMe: Bool
     /// ISO 639-1 code (en, hi, ta, te).
     public var language: String
-    /// "detected" when Whisper's detection was sure, "rescored" when the language came from comparing decodes.
+    /// "detected" (sure English), "meeting" (the meeting's only Indian language) or "uncertain" (several Indian
+    /// languages in the meeting; Whisper's guess, often wrong for Telugu and Tamil — see `LanguageChoice`).
     public var languageBy: String
     public var text: String
 

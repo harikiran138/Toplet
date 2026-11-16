@@ -23,8 +23,8 @@ Existing: Qwen3-4B-Instruct Q4_K_M + EmbeddingGemma (llama.cpp), macOS voices fo
 - **Whole-file `-l auto` fails**: it locks onto one language, translates Hindi to English and drops the Tamil and Telugu lines.
 - **Per segment it works**: en, hi, ta good. Telugu was auto-detected as Hindi (p = 0.34) and written in Devanagari;
   forcing `-l te` gives correct Telugu script.
-- Rule for Nova: VAD-split segments, detect language per segment, restrict to the user's languages {en, hi, ta, te};
-  when the top language is outside the set or p < 0.6, decode with the candidates and keep the best log-probability.
+- (Superseded) The rule first proposed here — detect per segment, rescore by log-probability when unsure — failed on a
+  larger set; see "Indian-language check".
 - Code-mixed Hindi-English stays mostly right (English words come out in Devanagari: "स्टिजिंग सर्वर").
 - Names: "Hari" was heard as "Hurry" even with `--prompt`. Known names/terms need a vocabulary list fed to both STT and the summariser.
 
@@ -49,8 +49,10 @@ Existing: Qwen3-4B-Instruct Q4_K_M + EmbeddingGemma (llama.cpp), macOS voices fo
   for Hindi/Tamil/Telugu; it needs its own whisper pipeline. Spoken replies: Kokoro/`say` for English, `say -v Lekha|Vani|Geeta`
   for hi/ta/te (all offline).
 
-## Verdict
-Fully local Phase 1 is feasible on this Mac. Weakest parts: telling similar voices apart and Telugu accuracy. Memory budget:
+## Verdict (corrected later on 2026-11-16 — see "Indian-language check" below)
+English, speaker turns and "my voice" work fully locally. **Telling Hindi, Tamil and Telugu apart does not work with
+Whisper large-v3-turbo, and Telugu transcription itself is weak.** The first 6-line test passed by luck. Weak parts:
+Indian-language identification, Telugu accuracy, similar voices. Memory budget:
 Whisper (~0.8 GB) + Qwen (~3 GB) + embeddings (~0.4 GB) + diarization (~0.2 GB) ≈ 4.5 GB while a meeting runs.
 
 ## Proposed build order (each slice testable from NovaCLI on audio files before any UI)
@@ -72,10 +74,20 @@ Scripts live in the session scratchpad (`spike/`): lines.tsv (test meeting), dia
   with `audio.wav`, `transcript.jsonl`, `meeting.json`), folders 0700, files 0600. `NOVA_MEETING_DATA` redirects it for checks.
 - Pieces split at pauses (≥0.3 s); a speaker change inside speech counts only if it lasts ≥2 s (gluing across pauses had
   merged three languages into one Hindi decode).
-- Language: Whisper detection if ≥0.8 among the meeting's languages and the text is in that script; otherwise decode each
-  candidate, drop wrong-script decodes, keep the best mean log-probability.
-- Checks: `swift run NovaSelfTest` (MeetingTests, 48 checks); `NovaKit/Helpers/meeting-check.sh` end to end:
-  lines 6/6, language 6/6, me 6/6.
+- Language (interim rule after the check below): detection is trusted for English only; with one Indian language in
+  the meeting it is forced; with several, the piece keeps Whisper's guess and is marked `uncertain`.
+- Checks: `swift run NovaSelfTest` (MeetingTests); `NovaKit/Helpers/meeting-check.sh` end to end: lines 6/6,
+  labelling rule 6/6, me 6/6, language actually right 5/6 (the Telugu line comes out as Tamil).
 - Known limits: similar voices share a speaker label; "Hari" heard as "Hurry" (vocabulary hint not yet proven);
   ~55 s of processing for 41 s of audio (fine after a meeting, too slow for live — slice 7 needs a faster path);
   a crash of the host could leave whisper-server running (no parent-death kill on macOS yet); `audio.wav` is kept.
+
+## Indian-language check (2026-11-16, after slice 1)
+34 more synthetic lines (24 Telugu, 10 Tamil, one voice each) plus 10 Hindi, large-v3-turbo q5:
+- Detection never chose Telugu (te ≤ 0.005 on all 24). 12/24 Telugu lines scored ≥ 0.8 for Hindi or Tamil among
+  {en, hi, ta, te}; one Tamil line scored 0.91 Hindi. The "sure" shortcut was wrong for them.
+- Rescoring forced decodes by mean log-probability: 12/34 right. The Hindi decode is a confident Devanagari spelling of
+  whatever was said, so it wins.
+- Forced Telugu decodes often collapse (≈10/24 below −0.6 mean log-prob, nonsense or other scripts).
+- Interim rule committed (see slice 1 status). Next: character error rates, the full large-v3 model, and a real recording
+  before any Tamil/Telugu claim.

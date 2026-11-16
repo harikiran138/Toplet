@@ -35,61 +35,53 @@ struct MeetingTests {
 
     func languageRule() {
         let langs = ["en", "hi", "ta", "te"]
-        // Tamil line: detection 0.694 of all languages, 0.825 among the four -> taken as detected
-        let tamil = LanguageChoice.restricted(["en": 0.011, "hi": 0.136, "ta": 0.694, "te": 0, "th": 0.1], to: langs)
-        check(abs(tamil.values.reduce(0, +) - 1) < 1e-9)
-        check(LanguageChoice.sureLanguage(tamil) == "ta")
-        // Telugu line: detection split hi 0.344 / ta 0.332 / te 0.002 -> not sure, all Indic languages tried
-        let telugu = LanguageChoice.restricted(["en": 0.024, "hi": 0.344, "ta": 0.332, "te": 0.002], to: langs)
-        check(LanguageChoice.sureLanguage(telugu) == nil)
-        check(LanguageChoice.candidates(telugu) == ["hi", "ta", "te"]) // English below the floor is skipped
-        // ... and the spike's three decodes of it pick Telugu
-        let decodes = [LanguageDecode(language: "hi", text: Self.teluguInDevanagari, meanLogProb: -0.129),
-                       LanguageDecode(language: "ta", text: "மனம் கொத்த", meanLogProb: -0.344),
-                       LanguageDecode(language: "te", text: Self.telugu, meanLogProb: -0.111)]
-        check(LanguageChoice.pick(decodes, restricted: telugu)?.language == "te")
-        // a decode in the wrong script never wins, however sure
-        let wrongScript = [LanguageDecode(language: "ta", text: Self.hindiMixed, meanLogProb: -0.01),
-                           LanguageDecode(language: "hi", text: Self.hindiMixed, meanLogProb: -0.06)]
-        check(LanguageChoice.pick(wrongScript, restricted: telugu)?.language == "hi")
-        // a near-tie goes to the language detection preferred
-        let tie = [LanguageDecode(language: "ta", text: Self.tamil, meanLogProb: -0.119),
-                   LanguageDecode(language: "te", text: Self.telugu, meanLogProb: -0.117)]
-        check(LanguageChoice.pick(tie, restricted: tamil)?.language == "ta")
-        // no languages detected at all: an even split, nothing sure
-        check(LanguageChoice.sureLanguage(LanguageChoice.restricted([:], to: langs)) == nil)
+        let english = LanguageChoice.restricted(["en": 0.9998, "hi": 0.0001], to: langs)
+        check(abs(english.values.reduce(0, +) - 1) < 1e-9)
+        check(LanguageChoice.isSurelyEnglish(english))
+        // real failure (te11): a Telugu line Whisper puts at 0.94 Hindi among the four. Not English, so not trusted.
+        let teluguAsHindi = LanguageChoice.restricted(["en": 0.01, "hi": 0.9, "ta": 0.05, "te": 0.0], to: langs)
+        check(!LanguageChoice.isSurelyEnglish(teluguAsHindi))
+        check(LanguageChoice.likeliestIndian(teluguAsHindi) == "hi") // what an uncertain piece is labelled with
+        check(!LanguageChoice.isSurelyEnglish(LanguageChoice.restricted([:], to: langs)))
     }
 
     func resolveUsesFewDecodesWhenSureAndRescoresWhenNot() async {
         func result(_ l: String, _ text: String, _ lp: Double, _ probs: [String: Double] = [:]) -> WhisperServer.Result {
             WhisperServer.Result(decode: LanguageDecode(language: l, text: text, meanLogProb: lp), probabilities: probs)
         }
+        let teluguAsHindi = ["en": 0.01, "hi": 0.9, "ta": 0.05, "te": 0.0] // te11's pattern
         var calls: [String?] = []
+        // sure English: one decode, "detected"
         let sure = try? await MeetingTranscriber.resolve(languages: ["en", "hi", "ta", "te"]) { lang in
-            calls.append(lang)
-            return result("en", "We will use PostgreSQL.", -0.1, ["en": 0.999])
+            calls.append(lang); return result("en", "We will use PostgreSQL.", -0.1, ["en": 0.999])
         }
         check(sure?.by == "detected" && sure?.decode.language == "en" && calls == [nil])
-
+        // one Indian language in the meeting: a "sure Hindi" Telugu line is decoded as Telugu
         calls = []
-        let unsure = try? await MeetingTranscriber.resolve(languages: ["en", "hi", "ta", "te"]) { lang in
+        let one = try? await MeetingTranscriber.resolve(languages: ["en", "te"]) { lang in
             calls.append(lang)
-            switch lang {
-            case nil: return result("hi", Self.teluguInDevanagari, -0.129, ["en": 0.024, "hi": 0.344, "ta": 0.332, "te": 0.002])
-            case "ta": return result("ta", "மனம் கொத்த", -0.344)
-            default: return result("te", Self.telugu, -0.111)
-            }
+            return lang == nil ? result("hi", Self.teluguInDevanagari, -0.1, teluguAsHindi) : result("te", Self.telugu, -0.2)
         }
-        check(unsure?.by == "rescored" && unsure?.decode.language == "te")
-        check(calls.count == 3 && calls.first! == nil && !calls.contains("hi")) // the auto decode stands in for Hindi
-
-        // sure detection whose text is in the wrong script is not trusted
+        check(one?.by == "meeting" && one?.decode.language == "te" && calls.count == 2 && calls.last! == "te")
+        // several Indian languages: Whisper's guess, marked uncertain, never "detected"; no extra decodes
         calls = []
-        let mismatch = try? await MeetingTranscriber.resolve(languages: ["hi", "te"]) { lang in
-            calls.append(lang)
-            return lang == nil ? result("hi", "Okay then.", -0.2, ["hi": 0.95]) : result("te", Self.telugu, -0.3)
+        let several = try? await MeetingTranscriber.resolve(languages: ["en", "hi", "ta", "te"]) { lang in
+            calls.append(lang); return result("hi", Self.teluguInDevanagari, -0.1, teluguAsHindi)
         }
-        check(calls.count == 2 && mismatch?.decode.language == "te")
+        check(several?.by == "uncertain" && several?.decode.language == "hi" && calls == [nil])
+        // Whisper's top language outside the meeting's set is replaced by the likeliest one inside it
+        let outside = try? await MeetingTranscriber.resolve(languages: ["en", "hi", "ta"]) { _ in
+            result("th", Self.tamil, -0.3, ["th": 0.5, "ta": 0.3, "hi": 0.1])
+        }
+        check(outside?.by == "uncertain" && outside?.decode.language == "ta")
+        // English text under a sure-English detection that is not Latin is not "detected"
+        let odd = try? await MeetingTranscriber.resolve(languages: ["en", "hi"]) { lang in
+            lang == nil ? result("en", Self.hindiMixed, -0.2, ["en": 0.9]) : result("hi", Self.hindiMixed, -0.2)
+        }
+        check(odd?.by == "meeting" && odd?.decode.language == "hi")
+        // empty speech gives nothing
+        let silent = try? await MeetingTranscriber.resolve(languages: ["en"]) { _ in result("en", "", -1, ["en": 1]) }
+        check(silent == nil)
     }
 
     func piecesFollowPausesAndIgnoreBriefFlips() {

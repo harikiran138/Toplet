@@ -14,17 +14,18 @@ public struct LanguageDecode: Sendable, Equatable {
     }
 }
 
-/// How the language of a turn is chosen. Whisper's own language detection is fine for English, Hindi and Tamil
-/// but nearly blind to Telugu (0.2 % on a clear Telugu line in the Nov 16 spike, which it wrote out in Devanagari).
-/// So: trust detection only when it is clearly sure among the meeting's languages; otherwise decode in each
-/// candidate, drop decodes written in the wrong script, and keep the one Whisper was surest of.
+/// How the language of a piece is chosen (interim rule, 2026-11-16).
+///
+/// Whisper large-v3-turbo cannot tell the Indian languages apart reliably. On 24 synthetic Telugu lines it never
+/// picked Telugu, and 12 of them came out at 0.8 or more for Hindi or Tamil; one Tamil line was 0.91 "Hindi".
+/// Comparing forced decodes did not help either (12/34 right): the Hindi decode is a confident Devanagari
+/// spelling of whatever was said. So:
+/// - English is the only language taken from detection (English lines detect at 0.99+).
+/// - With one Indian language in the meeting, everything else is decoded in it ("meeting").
+/// - With several, the piece keeps Whisper's own guess and is marked "uncertain" — never "detected".
 public enum LanguageChoice {
-    /// Detection at or above this share (among the meeting's languages) is taken without re-decoding.
+    /// Detection at or above this share (among the meeting's languages) is trusted, for English only.
     public static let sure = 0.8
-    /// Below this the language is not tried at all (English only; the Indic languages are always tried).
-    public static let englishFloor = 0.05
-    /// Decodes this close in mean log-probability count as a tie, broken by detection.
-    public static let tie = 0.005
 
     /// Detection probabilities kept to the meeting's languages and scaled to sum to 1.
     public static func restricted(_ all: [String: Double], to languages: [String]) -> [String: Double] {
@@ -35,26 +36,14 @@ public enum LanguageChoice {
         return kept.mapValues { $0 / total }
     }
 
-    /// The language detection is sure of, if any.
-    public static func sureLanguage(_ restricted: [String: Double]) -> String? {
-        guard let top = restricted.max(by: { $0.value < $1.value }), top.value >= sure else { return nil }
-        return top.key
+    /// True when detection is sure the piece is English.
+    public static func isSurelyEnglish(_ restricted: [String: Double]) -> Bool {
+        (restricted["en"] ?? 0) >= sure
     }
 
-    /// Languages worth a forced decode, most likely first.
-    public static func candidates(_ restricted: [String: Double]) -> [String] {
-        restricted.filter { $0.key != "en" || $0.value >= englishFloor }
-            .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-            .map(\.key)
-    }
-
-    /// The best decode: right script first, then surest words, ties broken by detection.
-    public static func pick(_ decodes: [LanguageDecode], restricted: [String: Double]) -> LanguageDecode? {
-        let valid = decodes.filter { scriptMatches($0.text, language: $0.language) && !$0.text.isEmpty }
-        return valid.max { a, b in
-            if abs(a.meanLogProb - b.meanLogProb) < tie { return (restricted[a.language] ?? 0) < (restricted[b.language] ?? 0) }
-            return a.meanLogProb < b.meanLogProb
-        }
+    /// Whisper's most likely language among the meeting's non-English languages (its guess for an uncertain piece).
+    public static func likeliestIndian(_ restricted: [String: Double]) -> String? {
+        restricted.filter { $0.key != "en" }.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
     }
 
     // MARK: scripts

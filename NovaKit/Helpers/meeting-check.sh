@@ -36,8 +36,12 @@ python3 - "$W/lines.tsv" "$NOVA_MEETING_DATA"/meetings/*/transcript.jsonl <<'EOF
 import json, sys
 truth = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8")]
 got = [json.loads(l) for l in open(sys.argv[2], encoding="utf-8")]
-lang = sum(g["language"] == t[1] for g, t in zip(got, truth))
+# Interim rule: only English is trusted from detection; with several Indian languages the rest is "uncertain".
+lang = sum((g["language"] == "en" and g["languageBy"] == "detected") if t[1] == "en" else g["languageBy"] == "uncertain"
+           for g, t in zip(got, truth))
 me = sum(g["isMe"] == (t[2] == "1") for g, t in zip(got, truth))
-print(f"lines {len(got)}/{len(truth)}, language {lang}/{len(truth)}, me {me}/{len(truth)}")
+right = sum(g["language"] == t[1] for g, t in zip(got, truth))
+print(f"lines {len(got)}/{len(truth)}, labelling rule {lang}/{len(truth)}, me {me}/{len(truth)}, "
+      f"language actually right {right}/{len(truth)} (not a pass condition: Indian languages are unreliable)")
 sys.exit(0 if len(got) == len(truth) and lang == len(truth) and me == len(truth) else 1)
 EOF

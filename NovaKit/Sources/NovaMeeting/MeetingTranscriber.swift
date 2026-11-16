@@ -95,21 +95,28 @@ public final class MeetingTranscriber: @unchecked Sendable {
     }
 
     /// The language rule (see `LanguageChoice`), with the decoder passed in so it can be tested without Whisper.
-    /// First an auto-detect decode; if detection is sure among `languages` and the text is in that script, done.
-    /// Otherwise every candidate language is decoded and the best decode in the right script wins.
+    /// `by` is "detected" (sure English), "meeting" (the meeting's only Indian language) or "uncertain".
     public static func resolve(languages: [String],
                                decode: (String?) async throws -> WhisperServer.Result) async throws -> (decode: LanguageDecode, by: String)? {
         let auto = try await decode(nil)
         let restricted = LanguageChoice.restricted(auto.probabilities, to: languages)
-        if let sure = LanguageChoice.sureLanguage(restricted), auto.decode.language == sure,
-           LanguageChoice.scriptMatches(auto.decode.text, language: sure) {
-            return (auto.decode, "detected")
+        if languages.contains("en"), LanguageChoice.isSurelyEnglish(restricted),
+           LanguageChoice.scriptMatches(auto.decode.text, language: "en") {
+            var d = auto.decode
+            d.language = "en"
+            return d.text.isEmpty ? nil : (d, "detected")
         }
-        var tried = [auto.decode]
-        for language in LanguageChoice.candidates(restricted) where language != auto.decode.language {
-            tried.append(try await decode(language).decode)
+        let indian = languages.filter { $0 != "en" }
+        if indian.count == 1 {
+            let forced = auto.decode.language == indian[0] ? auto.decode : try await decode(indian[0]).decode
+            return forced.text.isEmpty ? nil : (forced, "meeting")
         }
-        if let best = LanguageChoice.pick(tried, restricted: restricted) { return (best, "rescored") }
-        return auto.decode.text.isEmpty ? nil : (auto.decode, "fallback")
+        if indian.isEmpty { // English-only meeting: Whisper's English decode, whatever detection said
+            let english = auto.decode.language == "en" ? auto.decode : try await decode("en").decode
+            return english.text.isEmpty ? nil : (english, "meeting")
+        }
+        var guess = auto.decode
+        if let likeliest = LanguageChoice.likeliestIndian(restricted), !languages.contains(guess.language) { guess.language = likeliest }
+        return guess.text.isEmpty ? nil : (guess, "uncertain")
     }
 }
