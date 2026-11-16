@@ -34,4 +34,18 @@ public enum LocalServerAuth {
         guard named == 0 else { return nil }
         return Int(UInt16(bigEndian: addr.sin_port))
     }
+
+    /// PIDs listening on TCP `port` (any address), from `lsof`. Empty when nothing listens or lsof is missing.
+    public static func listenerPIDs(port: Int) -> Set<Int32> {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        p.arguments = ["-nP", "-t", "-iTCP:\(port)", "-sTCP:LISTEN"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return [] }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return Set(String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { Int32($0) })
+    }
 }

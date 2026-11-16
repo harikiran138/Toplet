@@ -88,37 +88,68 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
         return p
     }
 
-    private func ensure(chat: Bool) async throws {
-        let port = try startIfNeeded(chat: chat)
+    /// Returns the port of a server that is ours and ready. Our own process must still be running and must be
+    /// the one listening on the port (checked once per launch): a process that grabbed the port between our
+    /// choosing it and the server binding it would otherwise answer every request in its place.
+    private func ensure(chat: Bool) async throws -> Int {
+        let (port, verified) = try startIfNeeded(chat: chat)
         // loading 2.5 GB from disk takes a few seconds the first time
         for _ in 0..<120 {
-            // Our own process must still be running: if something else held the port, ours exited on bind.
-            guard running(chat: chat) else { throw BrainError.unavailable }
-            if await ready(port) { return }
+            guard let pid = runningPID(chat: chat) else { throw BrainError.unavailable }
+            if await ready(port) {
+                if verified { return port }
+                guard LocalServerAuth.listenerPIDs(port: port) == [pid] else {
+                    stop(chat: chat)
+                    throw BrainError.unavailable
+                }
+                markVerified(chat: chat)
+                return port
+            }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
         throw BrainError.unavailable
     }
 
-    private func running(chat: Bool) -> Bool {
+    private var chatVerified = false
+    private var embedVerified = false
+
+    private func runningPID(chat: Bool) -> Int32? {
         lock.lock(); defer { lock.unlock() }
-        return (chat ? chatProcess : embedProcess)?.isRunning == true
+        guard let p = chat ? chatProcess : embedProcess, p.isRunning else { return nil }
+        return p.processIdentifier
     }
 
-    /// Start the server unless ours is running; returns its port.
-    private func startIfNeeded(chat: Bool) throws -> Int {
+    private func markVerified(chat: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if chat { chatVerified = true } else { embedVerified = true }
+    }
+
+    private func stop(chat: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        let p = chat ? chatProcess : embedProcess
+        if p?.isRunning == true { p?.terminate() }
+        if chat { chatProcess = nil } else { embedProcess = nil }
+    }
+
+    /// Start the server unless ours is running; returns its port and whether its listener was already verified.
+    /// No fallback to a fixed port: without a free port there is no server.
+    private func startIfNeeded(chat: Bool) throws -> (Int, Bool) {
         lock.lock(); defer { lock.unlock() }
         if chat {
-            if chatProcess?.isRunning == true { return chatPort }
-            chatPort = LocalServerAuth.freePort() ?? config.chatPort
+            if chatProcess?.isRunning == true { return (chatPort, chatVerified) }
+            guard let port = LocalServerAuth.freePort() else { throw BrainError.unavailable }
+            chatPort = port
+            chatVerified = false
             chatProcess = try launch(model: config.chatModel, port: chatPort,
                                      extra: ["--jinja", "-c", String(config.chatContext)])
-            return chatPort
+            return (chatPort, false)
         } else {
-            if embedProcess?.isRunning == true { return embedPort }
-            embedPort = LocalServerAuth.freePort() ?? config.embedPort
+            if embedProcess?.isRunning == true { return (embedPort, embedVerified) }
+            guard let port = LocalServerAuth.freePort() else { throw BrainError.unavailable }
+            embedPort = port
+            embedVerified = false
             embedProcess = try launch(model: config.embedModel, port: embedPort, extra: ["--embeddings"])
-            return embedPort
+            return (embedPort, false)
         }
     }
 
@@ -155,8 +186,8 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
 
     public func embed(_ texts: [String]) async throws -> [[Double]] {
         guard !texts.isEmpty else { return [] }
-        try await ensure(chat: false)
-        let json = try await post(embedPort, "/v1/embeddings", ["input": texts, "model": "embed"])
+        let port = try await ensure(chat: false)
+        let json = try await post(port, "/v1/embeddings", ["input": texts, "model": "embed"])
         guard let rows = json["data"] as? [[String: Any]] else { throw BrainError.badReply }
         let vectors = rows.sorted { ($0["index"] as? Int ?? 0) < ($1["index"] as? Int ?? 0) }
             .compactMap { ($0["embedding"] as? [Double]) }
@@ -165,7 +196,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
     }
 
     public func chat(system: String, user: String, tools: [ToolSpec]) async throws -> ModelReply {
-        try await ensure(chat: true)
+        let port = try await ensure(chat: true)
         var body: [String: Any] = [
             "model": "chat",
             "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
@@ -175,7 +206,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
             body["tools"] = tools.map(Self.schema)
             body["tool_choice"] = "auto"
         }
-        let json = try await post(chatPort, "/v1/chat/completions", body)
+        let json = try await post(port, "/v1/chat/completions", body)
         guard let message = ((json["choices"] as? [[String: Any]])?.first?["message"]) as? [String: Any] else {
             throw BrainError.badReply
         }
