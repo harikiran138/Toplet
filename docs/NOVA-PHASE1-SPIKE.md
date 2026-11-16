@@ -91,3 +91,14 @@ Scripts live in the session scratchpad (`spike/`): lines.tsv (test meeting), dia
 - Forced Telugu decodes often collapse (≈10/24 below −0.6 mean log-prob, nonsense or other scripts).
 - Interim rule committed (see slice 1 status). Next: character error rates, the full large-v3 model, and a real recording
   before any Tamil/Telugu claim.
+
+### Reproducible language check (NovaKit/Helpers/lang-eval)
+`python3 NovaKit/Helpers/lang-eval/eval.py <model.bin> [--translate]` — 44 lines (24 te, 10 ta, 10 hi) spoken by
+macOS voices; audio cached in ~/Library/Caches/nova-lang-eval. Character error rate (CER) ignores punctuation and spaces.
+
+| model | te detected / wrong-and-sure | te forced CER | te via Hindi script | ta detected / forced CER | hi detected / forced CER | s per line (auto) |
+|---|---|---|---|---|---|---|
+| large-v3-turbo q5_0 | 0/24 / 11/24 | 0.48 (7 lines > 0.5) | **0.17** (0 > 0.5) | 9/10 / 0.09 | 10/10 / 0.06 | ~5.5 |
+
+Turbo's speech-to-English for Telugu is unusable (mostly "?" or Telugu written in other scripts) — as expected, turbo
+was not trained for translation.
