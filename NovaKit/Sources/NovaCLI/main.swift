@@ -283,10 +283,14 @@ if args.contains("--build-info") {
     Task {
         do {
             let wav = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nova-enroll-\(UUID().uuidString).wav")
-            defer { try? FileManager.default.removeItem(at: wav) }
-            try await transcriber.convert(URL(fileURLWithPath: args[i + 1]), to: wav)
-            let seconds = try await SpeakerHelper(setup: setup).enroll(wav)
-            print(String(format: "voice saved from %.1f s of audio: %@", seconds, setup.myVoice.path)); exit(0)
+            // exit() skips defer: the clip of the user's voice is removed explicitly on every path.
+            let removeClip = { try? FileManager.default.removeItem(at: wav) }
+            do {
+                try await transcriber.convert(URL(fileURLWithPath: args[i + 1]), to: wav)
+                let seconds = try await SpeakerHelper(setup: setup).enroll(wav)
+                removeClip()
+                print(String(format: "voice saved from %.1f s of audio: %@", seconds, setup.myVoice.path)); exit(0)
+            } catch { removeClip(); throw error }
         } catch { print("error: \(error)"); exit(1) }
     }
     app.run()

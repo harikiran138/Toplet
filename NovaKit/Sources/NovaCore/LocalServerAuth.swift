@@ -48,4 +48,36 @@ public enum LocalServerAuth {
         p.waitUntilExit()
         return Set(String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { Int32($0) })
     }
+
+    /// Stops servers a crashed Nova left behind: processes of `binary` whose parent is gone (re-parented to
+    /// launchd, PID 1) and whose command line names `marker` (Nova's own model folder). Fresh ports mean a new
+    /// launch never reuses them, so without this every crash would strand another few GB of memory.
+    /// Servers owned by a running app (parent alive) are never touched. Returns the PIDs stopped.
+    @discardableResult
+    public static func reapOrphans(binary: String, marker: String) -> [Int32] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/ps")
+        p.arguments = ["-axo", "pid=,ppid=,command="]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return [] }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        let found = orphans(inPS: text, binary: binary, marker: marker)
+        for pid in found { kill(pid, SIGTERM) }
+        return found
+    }
+
+    /// The parsing half of `reapOrphans`, separate so it can be checked without real processes.
+    static func orphans(inPS text: String, binary: String, marker: String) -> [Int32] {
+        text.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard parts.count == 3, let pid = Int32(parts[0]), parts[1] == "1" else { return nil }
+            let command = String(parts[2])
+            let exe = command.split(separator: " ").first.map(String.init) ?? ""
+            guard exe == binary || exe.hasSuffix("/" + binary), command.contains(marker) else { return nil }
+            return pid
+        }
+    }
 }

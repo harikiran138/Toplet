@@ -1,5 +1,5 @@
 import Foundation
-import NovaCore
+@testable import NovaCore
 @testable import NovaMeeting
 
 /// Meeting mode without Whisper or the speaker models: the language rule, how turns become pieces, the WAV
@@ -180,6 +180,17 @@ struct MeetingTests {
         }
         check(bound == 0 && listen(fd, 1) == 0)
         check(LocalServerAuth.listenerPIDs(port: port) == [getpid()])
+        // orphan servers: only parent-less processes of that binary on Nova's model folder
+        let ps = """
+          52713     1 /opt/homebrew/bin/llama-server -m /Users/x/Library/Application Support/Toplet/nova-models/Qwen.gguf --port 58731
+          52800  4242 /opt/homebrew/bin/llama-server -m /Users/x/Library/Application Support/Toplet/nova-models/Qwen.gguf --port 61000
+          52900     1 /opt/homebrew/bin/llama-server -m /Users/x/other-app/model.gguf
+          53000     1 /usr/bin/vim /Users/x/Library/Application Support/Toplet/nova-models/notes llama-server
+          53100     1 /opt/homebrew/bin/whisper-server -m /Users/x/Library/Application Support/Toplet/nova-models/ggml.bin
+        """
+        let marker = "/Users/x/Library/Application Support/Toplet/nova-models"
+        check(LocalServerAuth.orphans(inPS: ps, binary: "llama-server", marker: marker) == [52713])
+        check(LocalServerAuth.orphans(inPS: ps, binary: "whisper-server", marker: marker) == [53100])
         // setup checks report what is missing in plain words
         var setup = MeetingSetup()
         setup.support = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nova-no-such-support")

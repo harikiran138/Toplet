@@ -59,6 +59,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
 
     public init(_ config: Config) {
         self.config = config
+        LocalServerAuth.reapOrphans(binary: "llama-server", marker: Config.folder.path)
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 30
         c.waitsForConnectivity = false

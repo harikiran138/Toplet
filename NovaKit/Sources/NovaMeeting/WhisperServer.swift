@@ -23,6 +23,7 @@ public final class WhisperServer: @unchecked Sendable {
     public init(server: URL, model: URL) {
         self.server = server
         self.model = model
+        LocalServerAuth.reapOrphans(binary: "whisper-server", marker: model.deletingLastPathComponent().path)
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 180
         session = URLSession(configuration: c)
