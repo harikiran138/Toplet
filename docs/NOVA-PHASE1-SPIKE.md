@@ -99,6 +99,13 @@ macOS voices; audio cached in ~/Library/Caches/nova-lang-eval. Character error r
 | model | te detected / wrong-and-sure | te forced CER | te via Hindi script | ta detected / forced CER | hi detected / forced CER | s per line (auto) |
 |---|---|---|---|---|---|---|
 | large-v3-turbo q5_0 | 0/24 / 11/24 | 0.48 (7 lines > 0.5) | **0.17** (0 > 0.5) | 9/10 / 0.09 | 10/10 / 0.06 | ~5.5 |
+| large-v3 q5_0 (1.08 GB) | **20/24 / 0/24** | 0.33 (5 > 0.5) | 0.23 (1 > 0.5) | 8/10 / **0.05** | 10/10 / **0.04** | 7.5–14 |
 
 Turbo's speech-to-English for Telugu is unusable (mostly "?" or Telugu written in other scripts) — as expected, turbo
 was not trained for translation.
+
+Full large-v3 (not turbo): language detection becomes usable (Telugu 20/24, never wrong-and-sure on any language), and its
+speech-to-English works for most Telugu lines ("Tomorrow morning at 10:00 AM, there is a meeting.", "We need two more
+developers.") with some misses ("E-Project Vachai Varang Purthi Kawali", Thursday heard as Sunday). Cost: 2-3x slower
+than turbo on this M2. Candidate design: large-v3 for language ID + translation after the meeting, turbo for the live view.
+Still synthetic voices only; a real recording decides.
