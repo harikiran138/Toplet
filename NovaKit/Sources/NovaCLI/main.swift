@@ -7,6 +7,7 @@ import NovaCompanionUI
 import NovaConversation
 import NovaCore
 import NovaEmotion
+import NovaMeeting
 import NovaPermissions
 import NovaSessionManager
 import NovaSettings
@@ -259,6 +260,40 @@ if args.contains("--build-info") {
     let go = BrainCheck()
     Task { await go.run(); exit(go.failed == 0 ? 0 : 1) }
     app.run()
+} else if let i = args.firstIndex(of: "--meeting-transcribe"), args.count > i + 1 {
+    // Offline meeting transcript of an audio file: speakers, language per turn, text. Writes a private folder under
+    // ~/Library/Application Support/Toplet/nova-meetings and prints each line as it is done.
+    var options = MeetingTranscriber.Options()
+    if let l = args.firstIndex(of: "--languages"), args.count > l + 1 { options.languages = args[l + 1].split(separator: ",").map(String.init) }
+    if let n = args.firstIndex(of: "--speakers"), args.count > n + 1 { options.speakers = Int(args[n + 1]) }
+    if let t = args.firstIndex(of: "--threshold"), args.count > t + 1 { options.clusterThreshold = Double(args[t + 1]) ?? 0.5 }
+    let transcriber = MeetingTranscriber()
+    Task {
+        do {
+            let r = try await transcriber.transcribe(URL(fileURLWithPath: args[i + 1]), options: options) { print($0.line); fflush(stdout) }
+            print(String(format: "%d lines, %.1f s audio; speakers %.1f s, speech %.1f s (%d decodes)\nfolder: %@",
+                         r.segments.count, r.audioSeconds, r.speakerSeconds, r.speechSeconds, r.decodes, r.folder.path))
+            transcriber.stop(); exit(0)
+        } catch { print("error: \(error)"); transcriber.stop(); exit(1) }
+    }
+    app.run()
+} else if let i = args.firstIndex(of: "--meeting-enroll"), args.count > i + 1 {
+    // Saves the user's voice print from a clip of them speaking (3 s or more), so transcripts can label them "Me".
+    let transcriber = MeetingTranscriber(), setup = MeetingSetup()
+    Task {
+        do {
+            let wav = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nova-enroll-\(UUID().uuidString).wav")
+            defer { try? FileManager.default.removeItem(at: wav) }
+            try await transcriber.convert(URL(fileURLWithPath: args[i + 1]), to: wav)
+            let seconds = try await SpeakerHelper(setup: setup).enroll(wav)
+            print(String(format: "voice saved from %.1f s of audio: %@", seconds, setup.myVoice.path)); exit(0)
+        } catch { print("error: \(error)"); exit(1) }
+    }
+    app.run()
+} else if args.contains("--meeting-check") {
+    let missing = MeetingSetup().missing()
+    print(missing.isEmpty ? "meeting mode: ready" : "meeting mode missing: " + missing.joined(separator: "; "))
+    exit(missing.isEmpty ? 0 : 1)
 } else if args.contains("--metrics") {
     MainActor.assumeIsolated { Modes.metricsReport() }
 } else if args.contains("--turn-report") {
@@ -268,7 +303,7 @@ if args.contains("--build-info") {
     MainActor.assumeIsolated { Modes.snapshot(path: args[i + 1], expanded: args.contains("--expanded"), seconds: seconds) }
     app.run()
 } else {
-    print("usage: NovaCLI --probe [s] | --turn-report | --metrics | --brain-check | --publish-rate [s] | --snapshot out.png [--expanded] [s] | --managed-probe <folder> <prompt> [model] | --build-info")
+    print("usage: NovaCLI --probe [s] | --turn-report | --metrics | --brain-check | --publish-rate [s] | --snapshot out.png [--expanded] [s] | --managed-probe <folder> <prompt> [model] | --build-info | --meeting-check | --meeting-enroll <audio> | --meeting-transcribe <audio> [--languages en,hi,ta,te] [--speakers n] [--threshold t]")
     exit(64)
 }
 

@@ -64,3 +64,18 @@ Whisper (~0.8 GB) + Qwen (~3 GB) + embeddings (~0.4 GB) + diarization (~0.2 GB) 
 
 ## Reproduce
 Scripts live in the session scratchpad (`spike/`): lines.tsv (test meeting), diar.py, extract2.py.
+
+## Slice 1 status (2026-11-16): meeting transcript from an audio file — built
+- Module `NovaKit/Sources/NovaMeeting`; setup `NovaKit/Helpers/setup-meeting.sh`; speaker helper `NovaKit/Helpers/nova_speakers.py`.
+- Commands: `NovaCLI --meeting-check`, `--meeting-enroll <audio>`, `--meeting-transcribe <audio> [--languages en,hi,ta,te] [--speakers n]`.
+- Data: `~/Library/Application Support/Toplet/nova-meeting/` (voice print `me.json`, `vocabulary.txt`, `meetings/<time>/`
+  with `audio.wav`, `transcript.jsonl`, `meeting.json`), folders 0700, files 0600. `NOVA_MEETING_DATA` redirects it for checks.
+- Pieces split at pauses (≥0.3 s); a speaker change inside speech counts only if it lasts ≥2 s (gluing across pauses had
+  merged three languages into one Hindi decode).
+- Language: Whisper detection if ≥0.8 among the meeting's languages and the text is in that script; otherwise decode each
+  candidate, drop wrong-script decodes, keep the best mean log-probability.
+- Checks: `swift run NovaSelfTest` (MeetingTests, 48 checks); `NovaKit/Helpers/meeting-check.sh` end to end:
+  lines 6/6, language 6/6, me 6/6.
+- Known limits: similar voices share a speaker label; "Hari" heard as "Hurry" (vocabulary hint not yet proven);
+  ~55 s of processing for 41 s of audio (fine after a meeting, too slow for live — slice 7 needs a faster path);
+  a crash of the host could leave whisper-server running (no parent-death kill on macOS yet); `audio.wav` is kept.

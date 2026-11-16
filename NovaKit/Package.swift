@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "NovaTools", targets: ["NovaTools"]),
         .library(name: "NovaBrain", targets: ["NovaBrain"]),
         .library(name: "NovaHost", targets: ["NovaHost"]),
+        .library(name: "NovaMeeting", targets: ["NovaMeeting"]),
     ],
     targets: [
         .target(name: "NovaCore"),
@@ -39,6 +40,9 @@ let package = Package(
         // The brain seam (router and argument filler). Nil by default since 2026-11-14: Nova runs no local model
         // and no Ollama; the self-tests exercise it with fake models.
         .target(name: "NovaBrain", dependencies: ["NovaCore", "NovaTools"]),
+        // In-person meetings, fully offline: speaker turns (sherpa-onnx helper), per-turn language among the user's
+        // languages, Whisper (whisper.cpp) transcripts. Setup: NovaKit/Helpers/setup-meeting.sh.
+        .target(name: "NovaMeeting", dependencies: ["NovaCore"]),
         .target(
             name: "NovaCompanionUI",
             dependencies: [
@@ -59,7 +63,7 @@ let package = Package(
             name: "NovaCLI",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools", "NovaBrain",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools", "NovaBrain", "NovaMeeting",
             ]
         ),
         // Run with `swift run NovaSelfTest` (see the file's header for why it is not a test target).
@@ -67,7 +71,7 @@ let package = Package(
             name: "NovaSelfTest",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost", "NovaTools", "NovaBrain",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost", "NovaTools", "NovaBrain", "NovaMeeting",
             ],
             path: "Tests/NovaSelfTest",
             exclude: ["Fixtures"] // read from the source folder at run time

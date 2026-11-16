@@ -1284,6 +1284,8 @@ Task { @MainActor in
     await RecoveryTests().run()
     current = "BrainTests.run"
     await BrainTests().run()
+    current = "MeetingTests.run"
+    await MeetingTests().run()
     current = "GitAsyncTests.sinceOpenedAndWorktreesWithRealGit"
     await GitAsyncTests().sinceOpenedAndWorktreesWithRealGit()
     print("conversation-flow cases: \(ConversationFlowTests.cases)")
