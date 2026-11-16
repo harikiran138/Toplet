@@ -1,4 +1,5 @@
 import Foundation
+import NovaCore
 
 /// The offline models behind the brain seam: two `llama-server` processes (llama.cpp, Metal) on 127.0.0.1,
 /// one chat model and one embedding model, both read from local GGUF files. `--offline` forbids any network
@@ -48,6 +49,13 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
     private let lock = NSLock()
     private var chatProcess: Process?
     private var embedProcess: Process?
+    /// Ports chosen at launch, free at that moment. Fixed ports let any local process squat them (or an orphan
+    /// server from a crashed run answer for us), so Nova never adopts a server it did not start itself.
+    private var chatPort = 0
+    private var embedPort = 0
+    /// A fresh secret per instance, passed to both servers with `--api-key` and sent with every request:
+    /// whatever else listens on 127.0.0.1 cannot answer for Nova's models.
+    private let apiKey = LocalServerAuth.newKey()
 
     public init(_ config: Config) {
         self.config = config
@@ -73,7 +81,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
         let p = Process()
         p.executableURL = config.server
         p.arguments = ["-m", model.path, "--host", "127.0.0.1", "--port", String(port), "--offline",
-                       "--no-webui", "-ngl", "99", "--parallel", "1"] + extra
+                       "--no-webui", "-ngl", "99", "--parallel", "1", "--api-key", apiKey] + extra
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
@@ -81,33 +89,45 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
     }
 
     private func ensure(chat: Bool) async throws {
-        let port = chat ? config.chatPort : config.embedPort
-        if await healthy(port) { return }
-        try startIfNeeded(chat: chat)
+        let port = try startIfNeeded(chat: chat)
         // loading 2.5 GB from disk takes a few seconds the first time
         for _ in 0..<120 {
-            if await healthy(port) { return }
+            // Our own process must still be running: if something else held the port, ours exited on bind.
+            guard running(chat: chat) else { throw BrainError.unavailable }
+            if await ready(port) { return }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
         throw BrainError.unavailable
     }
 
-    private func startIfNeeded(chat: Bool) throws {
+    private func running(chat: Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return (chat ? chatProcess : embedProcess)?.isRunning == true
+    }
+
+    /// Start the server unless ours is running; returns its port.
+    private func startIfNeeded(chat: Bool) throws -> Int {
         lock.lock(); defer { lock.unlock() }
         if chat {
-            guard chatProcess?.isRunning != true else { return }
-            chatProcess = try launch(model: config.chatModel, port: config.chatPort,
+            if chatProcess?.isRunning == true { return chatPort }
+            chatPort = LocalServerAuth.freePort() ?? config.chatPort
+            chatProcess = try launch(model: config.chatModel, port: chatPort,
                                      extra: ["--jinja", "-c", String(config.chatContext)])
+            return chatPort
         } else {
-            guard embedProcess?.isRunning != true else { return }
-            embedProcess = try launch(model: config.embedModel, port: config.embedPort, extra: ["--embeddings"])
+            if embedProcess?.isRunning == true { return embedPort }
+            embedPort = LocalServerAuth.freePort() ?? config.embedPort
+            embedProcess = try launch(model: config.embedModel, port: embedPort, extra: ["--embeddings"])
+            return embedPort
         }
     }
 
-    private func healthy(_ port: Int) async -> Bool {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
+    /// Ready means the model answers an authenticated request (`/health` is open to anyone, so it proves nothing).
+    private func ready(_ port: Int) async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/v1/models") else { return false }
         var r = URLRequest(url: url)
         r.timeoutInterval = 1
+        r.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         guard let (_, resp) = try? await session.data(for: r) else { return false }
         return (resp as? HTTPURLResponse)?.statusCode == 200
     }
@@ -117,6 +137,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
         var r = URLRequest(url: url)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await session.data(for: r)
         guard (resp as? HTTPURLResponse)?.statusCode == 200,
@@ -135,7 +156,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
     public func embed(_ texts: [String]) async throws -> [[Double]] {
         guard !texts.isEmpty else { return [] }
         try await ensure(chat: false)
-        let json = try await post(config.embedPort, "/v1/embeddings", ["input": texts, "model": "embed"])
+        let json = try await post(embedPort, "/v1/embeddings", ["input": texts, "model": "embed"])
         guard let rows = json["data"] as? [[String: Any]] else { throw BrainError.badReply }
         let vectors = rows.sorted { ($0["index"] as? Int ?? 0) < ($1["index"] as? Int ?? 0) }
             .compactMap { ($0["embedding"] as? [Double]) }
@@ -154,7 +175,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
             body["tools"] = tools.map(Self.schema)
             body["tool_choice"] = "auto"
         }
-        let json = try await post(config.chatPort, "/v1/chat/completions", body)
+        let json = try await post(chatPort, "/v1/chat/completions", body)
         guard let message = ((json["choices"] as? [[String: Any]])?.first?["message"]) as? [String: Any] else {
             throw BrainError.badReply
         }
