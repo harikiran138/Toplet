@@ -382,6 +382,13 @@ public final class ManagedSession: ObservableObject {
         }
     }
 
+    /// Sent with every turn: count repeated work first; past about ten items, split it across helpers
+    /// that only read, and keep every edit in the parent, so approvals stay on Nova's own path.
+    /// Checked live on 2026-11-17: 30 notes went to three helpers, and the parent merged all 30.
+    nonisolated static let workloadHint = "Before work that repeats over many items, count them. Up to about 10 items: do them yourself. "
+        + "More than that: split into batches and give each batch to a helper agent (Task tool) that only reads and reports, in one message; "
+        + "then merge the reports and check the item count yourself. Make all edits yourself."
+
     /// The `claude` arguments for one turn. The prompt goes through `SecretRedactor` first, so a key or
     /// password you said or pasted never leaves this Mac; `--allowedTools` rules stay exact.
     nonisolated static func arguments(prompt: String, trustFolder: Bool, model: String, sessionID: String?, allowed: [String]) -> (args: [String], redactions: Int) {
@@ -390,6 +397,8 @@ public final class ManagedSession: ObservableObject {
         // No settings files and no MCP servers unless you agreed to the folder's own.
         args += trustFolder ? ["--setting-sources", "project,local"] : ["--setting-sources", "", "--strict-mcp-config"]
         if !model.isEmpty { args += ["--model", model] }
+        // Nova's sessions skip the user's own instruction files, so the size check rides along here.
+        args += ["--append-system-prompt", workloadHint]
         if let sessionID { args += ["--resume", sessionID] }
         if !allowed.isEmpty { args += ["--allowedTools"] + allowed }
         return (args, safe.count)
@@ -472,6 +481,9 @@ public enum StreamParser {
 
     public static func parse(line: String, folder: URL? = nil) -> [Event] {
         guard let data = line.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        // A line from a helper agent carries its parent call's id. Its tool calls are shown; its own
+        // words and failed attempts are not Claude's answer, so they stay out of the conversation.
+        let fromHelper = o["parent_tool_use_id"] is String
         switch o["type"] as? String {
         case "system":
             guard o["subtype"] as? String == "init", let id = o["session_id"] as? String else { return [] }
@@ -482,7 +494,7 @@ public enum StreamParser {
                 switch block["type"] as? String {
                 case "text":
                     let text = (block["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    return text.isEmpty ? nil : .text(text)
+                    return text.isEmpty || fromHelper ? nil : .text(text)
                 case "tool_use":
                     let name = block["name"] as? String ?? "tool"
                     return .tool(name: TranscriptParser.displayName(name), detail: describe(tool: name, input: block["input"] as? [String: Any] ?? [:]))
@@ -490,6 +502,7 @@ public enum StreamParser {
                 }
             }
         case "user":
+            if fromHelper { return [] }
             let content = (o["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
             return content.compactMap { block in
                 guard block["type"] as? String == "tool_result", block["is_error"] as? Bool == true else { return nil }
@@ -515,6 +528,8 @@ public enum StreamParser {
         if let path = (input["file_path"] ?? input["notebook_path"] ?? input["path"]) as? String { return path }
         if let url = input["url"] as? String { return url }
         if let pattern = input["pattern"] as? String { return pattern }
+        // a helper agent has no path or command: show what it was asked to do
+        if let task = input["description"] as? String { return task }
         return ""
     }
 

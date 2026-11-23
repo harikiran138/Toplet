@@ -477,7 +477,7 @@ public final class CompanionModel: ObservableObject {
             show(toast: "No Claude Code session is listening. Open one, or switch on “Ask Claude when no session listens” in Settings › Nova.", for: 6)
             return
         }
-        guard !managed.isRunning else {
+        guard !managed.isRunning, !isRecalling else {
             show(toast: "Nova's Claude session is still answering. Say it again in a moment.", for: 5)
             return
         }
@@ -502,10 +502,29 @@ public final class CompanionModel: ObservableObject {
         if managed.trustFolderConfig { managed.setTrust(false) } // voice never loads folder settings or MCP servers
         voiceRunAfter = managed.lines.last?.id
         isVoiceRunOpen = true
+        isRecalling = true
         show(toast: "No Claude Code session is open, so Nova is asking Claude itself.", for: 4)
-        managed.send(text + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)")
-        // Claude Code missing or failing to start never flips isRunning, so no run would end to report it.
-        if !managed.isRunning { finishVoiceRun() }
+        // Nova's own session loads none of your hooks, so the memory the prompt hook would add is fetched here.
+        Task { [weak self] in
+            let recalled = await self?.memory.recall(text) ?? ""
+            await MainActor.run {
+                guard let self else { return }
+                self.isRecalling = false
+                self.managed.send(Self.spokenPrompt(text, memory: recalled))
+                // Claude Code missing or failing to start never flips isRunning, so no run would end to report it.
+                if !self.managed.isRunning { self.finishVoiceRun() }
+            }
+        }
+    }
+
+    /// True between a spoken turn being accepted and its memory lookup finishing, so a second one cannot slip in.
+    private var isRecalling = false
+
+    /// What Nova sends for a spoken request: your words, the relevant memory notes if any, and how to answer.
+    nonisolated static func spokenPrompt(_ text: String, memory: String) -> String {
+        let notes = memory.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text + (notes.isEmpty ? "" : "\n\n" + notes)
+            + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)"
     }
 
     /// The Codex thread of Nova's own session, so a follow-up question continues it.
@@ -523,10 +542,10 @@ public final class CompanionModel: ObservableObject {
         show(toast: "Asking Codex.", for: 4)
         let folder = ownSessionFolder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let prompt = text + "\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)"
         let thread = codexThread
         Task { [weak self] in
-            let reply = await CodexTurn.ask(prompt, folder: folder, resume: thread)
+            let recalled = await self?.memory.recall(text) ?? ""
+            let reply = await CodexTurn.ask(Self.spokenPrompt(text, memory: recalled), folder: folder, resume: thread)
             await MainActor.run {
                 guard let self else { return }
                 self.codexRunning = false

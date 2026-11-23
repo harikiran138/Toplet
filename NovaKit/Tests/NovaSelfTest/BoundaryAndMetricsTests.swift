@@ -96,6 +96,32 @@ struct BoundaryAndMetricsTests {
         check(built.args.contains("--strict-mcp-config") && built.args.contains("--resume"))
         let plain = ManagedSession.arguments(prompt: "fix the tests", trustFolder: true, model: "", sessionID: nil, allowed: [])
         check(plain.args[1] == "fix the tests" && plain.redactions == 0 && !plain.args.contains("--model"))
+        // the size check goes with every turn, new or resumed, and never displaces the approval rules
+        for args in [built.args, plain.args] {
+            guard let i = args.firstIndex(of: "--append-system-prompt") else { check(false); continue }
+            check(args[i + 1] == ManagedSession.workloadHint)
+        }
+        check(ManagedSession.workloadHint.contains("Make all edits yourself") && ManagedSession.workloadHint.split(separator: " ").count < 70)
+        // a helper agent shows up in the session list with what it was asked to do
+        let helper = #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"description":"Read and report note batch 1","prompt":"x"}}]}}"#
+        check(StreamParser.parse(line: helper).contains { if case .tool(_, let detail) = $0 { return detail == "Read and report note batch 1" } else { return false } })
+        // a helper's own words and failed attempts are not Claude's answer
+        let said = #"{"type":"assistant","parent_tool_use_id":"t1","message":{"content":[{"type":"text","text":"helper talking"},{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/a.txt"}}]}}"#
+        let saidEvents = StreamParser.parse(line: said)
+        check(saidEvents.count == 1)
+        check(saidEvents.contains { if case .tool(_, let detail) = $0 { return detail == "/tmp/a.txt" } else { return false } })
+        let failed = #"{"type":"user","parent_tool_use_id":"t1","message":{"content":[{"type":"tool_result","is_error":true,"content":"no such file"}]}}"#
+        check(StreamParser.parse(line: failed).isEmpty)
+        check(StreamParser.parse(line: failed.replacingOccurrences(of: #""parent_tool_use_id":"t1","#, with: "")).count == 1)
+        // A real run (recorded 2026-11-17): 30 notes, three helpers, the parent merged all 30.
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/headless-helpers.jsonl")
+        let events = ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").flatMap { StreamParser.parse(line: String($0)) }
+        let tools = events.compactMap { event -> String? in if case .tool(let name, _) = event { return name } else { return nil } }
+        check(tools.filter { $0 == "Agent" }.count == 3 && tools.filter { $0 == "Read" }.count == 30)
+        let texts = events.compactMap { event -> String? in if case .text(let text) = event { return text } else { return nil } }
+        check(texts.count == 1 && texts[0].contains("note30"))
+        guard case let .finished(_, denials)? = events.last(where: { if case .finished = $0 { return true } else { return false } }) else { check(false); return }
+        check(denials.map(\.tool) == ["Bash"])
     }
 
     @MainActor func savedConversationIsRedacted() {

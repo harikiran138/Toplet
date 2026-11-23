@@ -28,6 +28,12 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
         public static let chatFile = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
         public static let embedFile = "embeddinggemma-300M-Q8_0.gguf"
         static let serverPaths = ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+        /// Where the embedding server's port and key are published for the personal memory (`pm.py`), which runs
+        /// as a Claude Code hook outside this app and has no other way to learn a per-launch port. Mode 0600. The
+        /// key is already on the server's command line, so this shows nothing a process of this user could not see.
+        public static let embedEndpointFile = folder.appendingPathComponent("embed-endpoint.json")
+        /// The name the personal memory stores with every vector; change it when the embedding model changes.
+        public static let embedModelName = "embeddinggemma-300m"
 
         /// The default setup when the runtime and both model files are on this Mac; nil when anything is missing.
         public static func installed(fileManager fm: FileManager = .default) -> Config? {
@@ -60,6 +66,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
     public init(_ config: Config) {
         self.config = config
         LocalServerAuth.reapOrphans(binary: "llama-server", marker: Config.folder.path)
+        try? FileManager.default.removeItem(at: Config.embedEndpointFile) // a crashed run's port and key are dead
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 30
         c.waitsForConnectivity = false
@@ -74,6 +81,22 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
         for p in [chatProcess, embedProcess] { if p?.isRunning == true { p?.terminate() } }
         chatProcess = nil
         embedProcess = nil
+        try? FileManager.default.removeItem(at: Config.embedEndpointFile)
+    }
+
+    /// Tell the personal memory where the verified embedding server is. Written whole and private (0600), then
+    /// moved into place, so a reader never sees half a file.
+    private func publishEmbedEndpoint(port: Int, pid: Int32) {
+        let body: [String: Any] = ["port": port, "key": apiKey, "model": Config.embedModelName, "pid": Int(pid)]
+        guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return }
+        let fm = FileManager.default
+        let tmp = Config.embedEndpointFile.appendingPathExtension("tmp-\(ProcessInfo.processInfo.processIdentifier)")
+        try? fm.removeItem(at: tmp)
+        guard fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
+        if (try? fm.replaceItemAt(Config.embedEndpointFile, withItemAt: tmp)) == nil {
+            try? fm.removeItem(at: Config.embedEndpointFile)
+            try? fm.moveItem(at: tmp, to: Config.embedEndpointFile)
+        }
     }
 
     // MARK: servers
@@ -104,6 +127,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
                     throw BrainError.unavailable
                 }
                 markVerified(chat: chat)
+                if !chat { publishEmbedEndpoint(port: port, pid: pid) }
                 return port
             }
             try await Task.sleep(nanoseconds: 500_000_000)
@@ -129,7 +153,10 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let p = chat ? chatProcess : embedProcess
         if p?.isRunning == true { p?.terminate() }
-        if chat { chatProcess = nil } else { embedProcess = nil }
+        if chat { chatProcess = nil } else {
+            embedProcess = nil
+            try? FileManager.default.removeItem(at: Config.embedEndpointFile)
+        }
     }
 
     /// Start the server unless ours is running; returns its port and whether its listener was already verified.
@@ -181,6 +208,7 @@ public final class LlamaModels: LocalModels, @unchecked Sendable {
     /// the 2.5 GB file to load (22 s cold in the check, about 1.2 s warm). Failure is silent: the next real turn retries.
     public func prewarm() async {
         _ = try? await chat(system: "Reply with one word.", user: "hi", tools: [])
+        _ = try? await embed(["hi"]) // also starts the embedding server, which publishes its endpoint for the memory
     }
 
     // MARK: LocalModels

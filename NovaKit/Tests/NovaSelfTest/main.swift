@@ -982,7 +982,7 @@ struct MemoryEndToEndTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("nova-pm-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let env = ["PM_ROOT": root.path]
+        let env = ["PM_ROOT": root.path, "PM_EMBED_ENDPOINT": "/nonexistent"] // keyword recall only: no live model server in a test
         func pm(_ args: String...) -> String {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -999,6 +999,15 @@ struct MemoryEndToEndTests {
         check(id != nil && memory.notes.map(\.text) == ["Nova test: prefers short warm answers"])
         let found = await memory.search("short warm answers")
         check(found.contains("Nova test: prefers short warm answers"))
+        // the block Nova adds to its own Claude and Codex turns: there for a related request, absent for an unrelated one
+        let recalled = await memory.recall("do I prefer short warm answers when we talk")
+        check(recalled.hasPrefix("Personal memory") && recalled.contains("Nova test: prefers short warm answers"))
+        let unrelated = await memory.recall("explain how a transformer attention head works")
+        check(unrelated.isEmpty)
+        let asked = CompanionModel.spokenPrompt("what time is it", memory: recalled)
+        check(asked.hasPrefix("what time is it\n\nPersonal memory") && asked.hasSuffix("without code or lists.)"))
+        check(CompanionModel.spokenPrompt("what time is it", memory: " \n") ==
+              "what time is it\n\n(Said aloud to Nova. Answer in two or three short spoken sentences, without code or lists.)")
         // correction keeps one active note, new text
         if let note = memory.notes.first { await memory.correct(note.id, to: "Nova test: prefers very short warm answers") }
         check(memory.notes.map(\.text) == ["Nova test: prefers very short warm answers"])

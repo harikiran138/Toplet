@@ -124,6 +124,17 @@ public final class PersonalMemory: ObservableObject {
         return rows.compactMap { $0["text"] as? String }
     }
 
+    /// The memory block for one spoken request: what the Claude Code prompt hook would add (at most three notes
+    /// and one related one, under 800 characters), or "" when nothing is relevant enough or the store is absent.
+    /// Nova's own Claude and Codex turns run without the user's hooks, so they get their memory here. Two seconds
+    /// at most: a spoken turn must not wait on memory.
+    public func recall(_ text: String) async -> String {
+        guard isAvailable else { return "" }
+        let r = await ProcessRunner.run(python, [script.path, "recall", text], timeout: 2, environment: environment)
+        let block = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return r.ok && block.hasPrefix("Personal memory") ? block : ""
+    }
+
     // MARK: Your controls (every change goes through pm.py; nothing is deleted outright)
 
     /// Saves a note. Returns its id.
