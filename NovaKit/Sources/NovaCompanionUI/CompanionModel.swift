@@ -161,11 +161,11 @@ public final class CompanionModel: ObservableObject {
                 break
             }
             switch event {
-            case let .voiceDelivered(_, at):
-                self?.turns.delivered(at: at ?? Date())
-                self?.events.delivered(at: at ?? Date())
+            case let .voiceDelivered(text, at):
+                self?.turns.delivered(text: text, at: at ?? Date())
+                self?.events.delivered(text: text, at: at ?? Date())
                 #if NOVA_FAULTS
-                if Faults.on(.duplicateDelivery) { self?.events.delivered(at: at ?? Date()) }
+                if Faults.on(.duplicateDelivery) { self?.events.delivered(text: text, at: at ?? Date()) }
                 #endif
             case let .said(_, at):
                 self?.turns.said(at: at ?? Date())

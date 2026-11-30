@@ -42,7 +42,8 @@ public struct UtteranceEvent: Codable, Equatable, Sendable {
 }
 
 /// Pure bookkeeping for the event log, fed timestamped steps; `UtteranceLog` adds the file.
-/// Deliveries and replies match the oldest utterance still waiting, as parlar hands them over in order.
+/// A delivery matches the waiting utterances it carries by their words (see `SpokenMatch`); a reply
+/// answers the oldest delivered one.
 public struct UtteranceTracker: Sendable {
     public static let giveUpAfter: TimeInterval = 180
 
@@ -53,12 +54,16 @@ public struct UtteranceTracker: Sendable {
         var delivered: Date?
         var routedAt: Date?
         var offered = false
+        /// Its words, only to match deliveries; never written to the log.
+        var words: [String] = []
     }
 
     public let run: String
     private var nextID = 0
     private var seq = 0
     private var open: [Open] = []
+    /// Words of recent utterances by id, so one dropped and later resent can still be matched. Last 50 only.
+    private var recentWords: [(id: String, words: [String])] = []
 
     public init(run: String = String(UUID().uuidString.prefix(8)).lowercased()) {
         self.run = run
@@ -84,7 +89,10 @@ public struct UtteranceTracker: Sendable {
         if clean.isEmpty {
             out.append(line(id, .outcome, at, since: at, outcome: .empty))
         } else {
-            open.append(Open(id: id, capturedAt: at))
+            let w = SpokenMatch.words(clean)
+            open.append(Open(id: id, capturedAt: at, words: w))
+            recentWords.append((id, w))
+            if recentWords.count > 50 { recentWords.removeFirst(recentWords.count - 50) }
         }
         return (id, out)
     }
@@ -106,15 +114,20 @@ public struct UtteranceTracker: Sendable {
 
     /// A dropped utterance sent again by hand; it waits for delivery once more.
     public mutating func resent(_ id: String, session: String?, at: Date) -> [UtteranceEvent] {
-        open.append(Open(id: id, capturedAt: at, session: session))
+        open.append(Open(id: id, capturedAt: at, session: session, words: recentWords.last(where: { $0.id == id })?.words ?? []))
         return [line(id, .resent, at, session: session)]
     }
 
-    /// Claude Code received spoken words. A second delivery with nobody waiting is not counted twice.
-    public mutating func delivered(at: Date) -> [UtteranceEvent] {
-        guard let i = open.firstIndex(where: { $0.delivered == nil && $0.capturedAt <= at.addingTimeInterval(2) }) else { return [] }
-        open[i].delivered = at
-        return [line(open[i].id, .delivered, at, session: open[i].session, since: open[i].capturedAt)]
+    /// Claude Code received spoken words: the waiting utterances whose words the line carries are delivered.
+    /// A line that matches none (another session's, or a second copy of one already delivered) counts nothing.
+    public mutating func delivered(text: String, at: Date) -> [UtteranceEvent] {
+        let waiting = open.indices
+            .filter { open[$0].delivered == nil && open[$0].capturedAt <= at.addingTimeInterval(2) }
+            .map { (index: $0, words: open[$0].words) }
+        return SpokenMatch.match(delivered: text, waiting: waiting).map { i in
+            open[i].delivered = at
+            return line(open[i].id, .delivered, at, session: open[i].session, since: open[i].capturedAt)
+        }
     }
 
     /// Claude spoke: the oldest delivered utterance is answered and ends.
@@ -181,7 +194,7 @@ public final class UtteranceLog {
 
     public func routed(_ id: String, session: String?, known: Bool = true, at: Date = Date()) { write(tracker.routed(id, session: session, known: known, at: at)) }
     public func resent(_ id: String, session: String?, at: Date = Date()) { write(tracker.resent(id, session: session, at: at)); startTicking() }
-    public func delivered(at: Date) { write(tracker.delivered(at: at)) }
+    public func delivered(text: String, at: Date) { write(tracker.delivered(text: text, at: at)) }
     public func replied(at: Date) { write(tracker.replied(at: at)) }
     /// Called on every 10 s tick while words are waiting: the session ids parlard knows now, and what to do with
     /// words a session has not taken (see `UtteranceTracker.undeliveredToOffer`).

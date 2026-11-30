@@ -499,6 +499,7 @@ struct EventLogTests {
         normalLifecycle()
         droppedEmptyAndUnknownRouting()
         duplicatesAndStaleTurns()
+        deliveryMatchesTheWordsNotTheOldestTurn()
         fileHasNoWordsAndIsPrivate()
         undeliveredWordsAreOfferedOnce()
         detailsOpenFromTheMiniPill()
@@ -515,7 +516,7 @@ struct EventLogTests {
         check(c.lines[0].words == 5 && c.lines[0].intent != nil)
         let r = t.routed(c.id, session: "s1", at: t0.addingTimeInterval(0.2))
         check(r.count == 1 && r[0].session == "s1" && r[0].ms == 200)
-        let d = t.delivered(at: t0.addingTimeInterval(3))
+        let d = t.delivered(text: "fix the login test please", at: t0.addingTimeInterval(3))
         check(d.first?.step == .delivered && d.first?.ms == 3000 && d.first?.session == "s1")
         let a = t.replied(at: t0.addingTimeInterval(5))
         check(a.map(\.step) == [.replied, .outcome] && a.last?.outcome == .replied)
@@ -537,7 +538,7 @@ struct EventLogTests {
         _ = t.routed(fine.id, session: "live", at: t0)
         let unknown = t.captured(text: "what now", at: t0)
         _ = t.routed(unknown.id, session: "live", known: false, at: t0)
-        _ = t.delivered(at: t0.addingTimeInterval(1)) // the oldest waiting one ("run the tests again") was delivered
+        _ = t.delivered(text: "run the tests again", at: t0.addingTimeInterval(1)) // "run the tests again" was delivered
         let attached: Set<String> = ["live"]
         check(t.undeliveredToOffer(attached: attached, now: t0.addingTimeInterval(19)).isEmpty)
         // closed was delivered, so nothing for "gone"; nothing for "live" before 90 s
@@ -565,7 +566,7 @@ struct EventLogTests {
         check(r.last?.outcome == .dropped && t.openCount == 0)
         // Resend puts it back in line, and its delivery is then counted.
         _ = t.resent(lost.id, session: "s1", at: t0.addingTimeInterval(10))
-        check(t.delivered(at: t0.addingTimeInterval(11)).first?.id == lost.id)
+        check(t.delivered(text: "are you there", at: t0.addingTimeInterval(11)).first?.id == lost.id)
         // Nova could not read focus: no session, no drop, still waiting.
         var u = UtteranceTracker(run: "r2")
         let x = u.captured(text: "run the tests", at: t0)
@@ -573,13 +574,30 @@ struct EventLogTests {
         check(ux.count == 1 && ux[0].session == nil && ux[0].outcome == nil && u.openCount == 1)
     }
 
+    /// Words routed to another session are never seen delivered in the followed transcript. The followed
+    /// session's next delivery must not be credited to them: they used to be marked delivered (so never
+    /// offered for resend) while the words that really arrived were offered again after 90 s.
+    func deliveryMatchesTheWordsNotTheOldestTurn() {
+        var t = UtteranceTracker(run: "r5")
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let other = t.captured(text: "deploy the staging build", at: t0)
+        _ = t.routed(other.id, session: "other", at: t0)
+        let mine = t.captured(text: "run the tests", at: t0.addingTimeInterval(5))
+        _ = t.routed(mine.id, session: "live", at: t0.addingTimeInterval(5))
+        let d = t.delivered(text: "run the tests", at: t0.addingTimeInterval(7))
+        check(d.map(\.id) == [mine.id] && d.first?.ms == 2000)
+        let offer = t.undeliveredToOffer(attached: ["live", "other"], now: t0.addingTimeInterval(95))
+        check(offer.map(\.id) == [other.id]) // only the words that never arrived
+        check(t.delivered(text: "something nobody said", at: t0.addingTimeInterval(8)).isEmpty)
+    }
+
     func duplicatesAndStaleTurns() {
         var t = UtteranceTracker(run: "r1")
         let t0 = Date(timeIntervalSince1970: 1_000)
         let c = t.captured(text: "check the build", at: t0)
         _ = t.routed(c.id, session: "s1", at: t0)
-        check(t.delivered(at: t0.addingTimeInterval(1)).count == 1)
-        check(t.delivered(at: t0.addingTimeInterval(1)).isEmpty) // a duplicate delivery is not counted twice
+        check(t.delivered(text: "check the build", at: t0.addingTimeInterval(1)).count == 1)
+        check(t.delivered(text: "check the build", at: t0.addingTimeInterval(1)).isEmpty) // a duplicate delivery is not counted twice
         let s = t.captured(text: "and then deploy", at: t0)
         check(t.expire(now: t0.addingTimeInterval(100)).isEmpty)
         let gone = t.expire(now: t0.addingTimeInterval(UtteranceTracker.giveUpAfter + 1))

@@ -294,7 +294,7 @@ struct CompanionTests {
             let t0 = Date(timeIntervalSince1970: 1_000_000)
             tm.released(text: "run the tests", at: t0)
             tm.tool(id: "early", started: true, at: t0.addingTimeInterval(-5)) // started before delivery
-            tm.delivered(at: t0.addingTimeInterval(1))
+            tm.delivered(text: "run the tests", at: t0.addingTimeInterval(1))
             tm.tool(id: "early", started: false, at: t0.addingTimeInterval(3)) // 2 s counted, not 8
             tm.tool(id: "bash", started: true, at: t0.addingTimeInterval(4))
             tm.tool(id: "bash", started: false, at: t0.addingTimeInterval(10)) // 6 s
@@ -773,7 +773,7 @@ struct ConversationFlowTests {
         for i in 0...20 { t.audio(user: 0.4, agent: 0, at: t0.addingTimeInterval(Double(i) * 0.1)) } // 2 s of speech
         t.audio(user: 0.0, agent: 0, at: t0.addingTimeInterval(2.3))
         t.released(text: "what is the status of the tests", at: t0.addingTimeInterval(2.6))
-        t.delivered(at: t0.addingTimeInterval(3.5))
+        t.delivered(text: "what is the status of the tests", at: t0.addingTimeInterval(3.5))
         t.said(at: t0.addingTimeInterval(6.0))
         t.audio(user: 0, agent: 0.3, at: t0.addingTimeInterval(7.0))
         let done = t.closed(now: t0.addingTimeInterval(7.1))
@@ -802,10 +802,42 @@ struct ConversationFlowTests {
         let t0 = Date()
         t.released(text: "fix the bug", at: t0)
         t.released(text: "and add a test", at: t0.addingTimeInterval(1))
-        t.delivered(at: t0.addingTimeInterval(4)) // parlar handed both lines over in one hook,
-        t.delivered(at: t0.addingTimeInterval(4)) // which the transcript records as two lines
+        t.delivered(text: "fix the bug", at: t0.addingTimeInterval(4)) // parlar handed both lines over in one hook,
+        t.delivered(text: "and add a test", at: t0.addingTimeInterval(4)) // which the transcript records as two lines
         check(t.open.allSatisfy { $0.deliveryMs != nil })
         ConversationFlowTests.cases += 1
+    }
+
+    /// A turn that went to a session Nova is not following is never seen delivered. The next real
+    /// delivery must not be credited to it (it used to be, inflating delivery time up to 180 s).
+    func deliveryIsMatchedByWordsNotByAge() {
+        var t = TurnTimer()
+        let t0 = Date()
+        t.released(text: "check the build on the other project", at: t0) // never reaches the followed transcript
+        t.released(text: "run the tests", at: t0.addingTimeInterval(30))
+        t.delivered(text: "run the tests", at: t0.addingTimeInterval(32))
+        check(t.open[0].deliveryMs == nil)
+        check(t.open[1].deliveryMs == 2000)
+
+        // parlar may tidy the words it hands over ("Uh" dropped, the rest completed): still the same turn.
+        var c = TurnTimer()
+        c.released(text: "Uh, can you change the name", at: t0)
+        c.delivered(text: "Can you change the name your name into Nova?", at: t0.addingTimeInterval(1))
+        check(c.open.first?.deliveryMs == 1000)
+
+        // A delivered line that matches no waiting turn (typed, or another session's) is ignored.
+        var u = TurnTimer()
+        u.released(text: "open the settings window", at: t0)
+        u.delivered(text: "what time is it in London", at: t0.addingTimeInterval(1))
+        check(u.open.first?.deliveryMs == nil)
+
+        // Two quick turns parlar folded into one handed-over line: both are delivered.
+        var f = TurnTimer()
+        f.released(text: "fix the bug", at: t0)
+        f.released(text: "and add a test", at: t0.addingTimeInterval(1))
+        f.delivered(text: "fix the bug and add a test", at: t0.addingTimeInterval(4))
+        check(f.open.map(\.deliveryMs) == [4000, 3000])
+        ConversationFlowTests.cases += 4
     }
 
     func timingCountsInterruptionsAndClosesStaleTurns() {
@@ -826,7 +858,7 @@ struct ConversationFlowTests {
         t.released(text: "run the tests now", at: t0)
         check(t.queuedSeconds(now: t0.addingTimeInterval(TurnTimer.queuedAfter - 1)) == nil) // normal wait: no notice
         check(t.queuedSeconds(now: t0.addingTimeInterval(TurnTimer.queuedAfter + 4.5)) == Int(TurnTimer.queuedAfter) + 4)
-        t.delivered(at: t0.addingTimeInterval(20))
+        t.delivered(text: "run the tests now", at: t0.addingTimeInterval(20))
         check(t.queuedSeconds(now: t0.addingTimeInterval(25)) == nil) // Claude has the words: notice gone
         t.released(text: "and the linter", at: t0.addingTimeInterval(30))
         check(t.queuedSeconds(now: t0.addingTimeInterval(45)) == 15) // the oldest undelivered turn counts
@@ -1203,6 +1235,7 @@ current = "ConversationFlowTests.milestonesNeverRepeatTooOften"; ConversationFlo
 current = "ConversationFlowTests.timingOfANormalTurn"; ConversationFlowTests().timingOfANormalTurn()
 current = "ConversationFlowTests.timingWithAHesitationPause"; ConversationFlowTests().timingWithAHesitationPause()
 current = "ConversationFlowTests.timingOfTwoQuickTurnsFoldedTogether"; ConversationFlowTests().timingOfTwoQuickTurnsFoldedTogether()
+current = "ConversationFlowTests.deliveryIsMatchedByWordsNotByAge"; ConversationFlowTests().deliveryIsMatchedByWordsNotByAge()
 current = "ConversationFlowTests.timingCountsInterruptionsAndClosesStaleTurns"; ConversationFlowTests().timingCountsInterruptionsAndClosesStaleTurns()
 current = "ConversationFlowTests.queuedNoticeShowsOnlyWhileWordsWaitForClaude"; ConversationFlowTests().queuedNoticeShowsOnlyWhileWordsWaitForClaude()
 current = "ConversationFlowTests.completionLineIsSpecificToTheWork"; ConversationFlowTests().completionLineIsSpecificToTheWork()

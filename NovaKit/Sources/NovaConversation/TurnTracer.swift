@@ -43,6 +43,8 @@ public struct TurnTimer: Sendable {
     /// Start times of tool calls still running, by call id.
     private var toolStarts: [String: Date] = [:]
     public private(set) var open: [TurnRecord] = []
+    /// The words of each open turn (same order as `open`), only to match deliveries; never stored.
+    private var openWords: [[String]] = []
 
     public init() {}
 
@@ -67,17 +69,23 @@ public struct TurnTimer: Sendable {
         }
         record.interruptions = interruptions
         open.append(record)
+        openWords.append(SpokenMatch.words(text))
         speechStart = nil
         lastVoiced = nil
         interruptions = 0
     }
 
-    /// Claude Code received spoken words (transcript time). Each delivered line matches the oldest
-    /// turn still waiting; several lines handed over together arrive as several calls.
-    public mutating func delivered(at: Date) {
-        guard let i = open.firstIndex(where: { $0.deliveryMs == nil && $0.releasedAt <= at.addingTimeInterval(2) }) else { return }
-        open[i].deliveryMs = max(0, ms(open[i].releasedAt, at))
-        open[i].toolMs = 0 // measured from here; nil means a record from before the breakdown
+    /// Claude Code received spoken words (transcript time). The line is matched to the waiting turns
+    /// it carries by their words (see `SpokenMatch`), never just to the oldest one: a turn that went
+    /// to a session Nova is not following would otherwise take the next delivery's time.
+    public mutating func delivered(text: String, at: Date) {
+        let waiting = open.indices
+            .filter { open[$0].deliveryMs == nil && open[$0].releasedAt <= at.addingTimeInterval(2) }
+            .map { (index: $0, words: openWords[$0]) }
+        for i in SpokenMatch.match(delivered: text, waiting: waiting) {
+            open[i].deliveryMs = max(0, ms(open[i].releasedAt, at))
+            open[i].toolMs = 0 // measured from here; nil means a record from before the breakdown
+        }
     }
 
     /// Claude spoke (transcript time of its say call).
@@ -112,12 +120,15 @@ public struct TurnTimer: Sendable {
     /// Turns that are finished (replied and heard) or given up on; they leave `open`.
     public mutating func closed(now: Date) -> [TurnRecord] {
         var done: [TurnRecord] = []
-        open.removeAll { r in
+        var keep: [TurnRecord] = []
+        var keepWords: [[String]] = []
+        for (r, w) in zip(open, openWords) {
             let complete = r.replyMs != nil && r.firstAudioMs != nil
             let stale = now.timeIntervalSince(r.releasedAt) > Self.giveUpAfter
-            if complete || stale { done.append(r) }
-            return complete || stale
+            if complete || stale { done.append(r) } else { keep.append(r); keepWords.append(w) }
         }
+        open = keep
+        openWords = keepWords
         return done
     }
 
@@ -198,7 +209,7 @@ public final class TurnTracer: ObservableObject {
         collect(now: at)
     }
 
-    public func delivered(at: Date) { timer.delivered(at: at); collect(now: Date()) }
+    public func delivered(text: String, at: Date) { timer.delivered(text: text, at: at); collect(now: Date()) }
     public func said(at: Date) { timer.said(at: at); collect(now: Date()) }
     public func tool(id: String, started: Bool, at: Date) { timer.tool(id: id, started: started, at: at) }
 
