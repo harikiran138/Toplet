@@ -20,6 +20,12 @@ struct AgentTests {
         current = "AgentTests.journalResumeDoesNotDoubleCountSpend"; journalResumeDoesNotDoubleCountSpend()
         current = "AgentTests.journalCreateAndAllRules"; journalCreateAndAllRules()
         current = "AgentTests.journalMiddleBadLineThrows"; journalMiddleBadLineThrows()
+        current = "AgentTests.decodesAGoodPlan"; decodesAGoodPlan()
+        current = "AgentTests.rejectsPlanStepWithoutChecks"; rejectsPlanStepWithoutChecks()
+        current = "AgentTests.rejectsEmptyAndGarbage"; rejectsEmptyAndGarbage()
+        current = "AgentTests.decodesFixAndReview"; decodesFixAndReview()
+        current = "AgentTests.promptsAreRedacted"; promptsAreRedacted()
+        current = "AgentTests.promptsCarryTheRules"; promptsCarryTheRules()
     }
 
     func runAsync() async {}
@@ -345,5 +351,99 @@ struct AgentTests {
             do { _ = try journal.load("j1") } catch { threw = true }
             check(threw)
         } catch { check(false) }
+    }
+
+    // MARK: Lead and verifier protocol
+
+    static let goodPlanJSON = """
+    {"goal":"Add a flag","why":"owner asked","assumptions":["swift 6"],"risks":[],"question":"",
+     "steps":[
+      {"title":"Edit","instructions":"Add the flag.","checks":[{"kind":"command","value":"swift build","expect":"Build complete"}]},
+      {"title":"Check","instructions":"Look at it.","checks":[{"kind":"file_exists","value":"a.txt"},{"kind":"review","value":"flag is documented"}]}
+     ]}
+    """
+
+    func decodesAGoodPlan() {
+        guard case .success(let plan) = LeadProtocol.decodePlan("  \n" + Self.goodPlanJSON + "\n ") else { check(false); return }
+        check(plan.goal == "Add a flag" && plan.why == "owner asked" && plan.assumptions == ["swift 6"] && plan.risks.isEmpty)
+        check(plan.question == nil)
+        check(plan.steps.map(\.id) == [1, 2])
+        check(plan.steps.allSatisfy { $0.status == .pending && $0.attempts == 0 })
+        check(plan.steps[0].checks == [Check(kind: .command, value: "swift build", expect: "Build complete")])
+        check(plan.steps[1].checks.map(\.kind) == [.fileExists, .review])
+        check(plan.steps[1].title == "Check" && plan.steps[1].instructions == "Look at it.")
+        if case .success(let asked) = LeadProtocol.decodePlan(#"{"goal":"g","assumptions":[],"risks":[],"question":"Which folder?","steps":[{"title":"t","instructions":"i","checks":[{"kind":"review","value":"v"}]}]}"#) {
+            check(asked.question == "Which folder?")
+        } else { check(false) }
+        check(LeadProtocol.decodePlan(#"{"goal":"g","assumptions":[],"risks":[],"steps":[{"title":"t","instructions":"i","checks":[{"kind":"bogus","value":"v"}]}]}"#) == .failure(.invalidJSON))
+    }
+
+    func rejectsPlanStepWithoutChecks() {
+        let json = #"{"goal":"g","assumptions":[],"risks":[],"steps":[{"title":"a","instructions":"i","checks":[{"kind":"review","value":"v"}]},{"title":"b","instructions":"i","checks":[]}]}"#
+        check(LeadProtocol.decodePlan(json) == .failure(.stepWithoutChecks(2)))
+        check(LeadError.stepWithoutChecks(2).reason == "Step 2 of Claude's plan had no checks.")
+    }
+
+    func rejectsEmptyAndGarbage() {
+        check(LeadProtocol.decodePlan("") == .failure(.empty))
+        check(LeadProtocol.decodePlan("  \n ") == .failure(.empty))
+        check(LeadProtocol.decodePlan("not json") == .failure(.invalidJSON))
+        check(LeadProtocol.decodePlan(#"{"goal":"x","steps":[]}"#) == .failure(.noSteps))
+        check(LeadProtocol.decodePlan(#"{"goal":"x","assumptions":[],"risks":[],"steps":[]}"#) == .failure(.noSteps))
+        check(LeadError.empty.reason == "Claude gave no plan.")
+        check(LeadError.invalidJSON.reason == "Claude's plan could not be read.")
+        check(LeadError.noSteps.reason == "Claude's plan had no steps.")
+    }
+
+    func decodesFixAndReview() {
+        if case .success(let (decision, note)) = LeadProtocol.decodeFix(#"{"decision":"replan","note":"wrong approach"}"#) {
+            check(decision == .replan && note == "wrong approach")
+        } else { check(false) }
+        if case .failure(let e) = LeadProtocol.decodeFix(#"{"decision":"maybe","note":"x"}"#) { check(e == .invalidJSON) } else { check(false) }
+        if case .failure(let e) = LeadProtocol.decodeFix("") { check(e == .empty) } else { check(false) }
+        if case .success(let (verdict, evidence)) = LeadProtocol.decodeReview(#"{"verdict":"cannot_check","evidence":"no access"}"#) {
+            check(verdict == .cannotCheck && evidence == "no access")
+        } else { check(false) }
+        if case .success(let (verdict, _)) = LeadProtocol.decodeReview(#"{"verdict":"pass","evidence":"ok"}"#) { check(verdict == .pass) } else { check(false) }
+        if case .failure(let e) = LeadProtocol.decodeReview("nope") { check(e == .invalidJSON) } else { check(false) }
+        for schema in [LeadProtocol.planSchema, LeadProtocol.fixSchema, LeadProtocol.reviewSchema] {
+            let object = try? JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any]
+            check(object != nil && object?["additionalProperties"] as? Bool == false)
+        }
+    }
+
+    func promptsAreRedacted() {
+        let key = "sk-ant-" + "api03-" + String(repeating: "a1B2c3D4", count: 6)
+        let prompt = LeadProtocol.planPrompt(request: "use \(key) to deploy", folder: "/tmp/x", readOnly: false,
+                                             dirtyNote: "token \(key)", projectNotes: "key \(key)")
+        check(!prompt.contains(key) && prompt.contains("[redacted: api key]"))
+        let step = Step(id: 1, title: "t", instructions: "run with \(key)", checks: [Check(kind: .review, value: "no \(key)")],
+                        lastFailure: "failed with \(key)")
+        let now = Date(timeIntervalSince1970: 0)
+        let job = Job(id: "j", request: "r \(key)", folder: "/tmp/\(key)", createdAt: now, updatedAt: now)
+        let result = CheckResult(check: step.checks[0], verdict: .fail, evidence: "saw \(key)")
+        for text in [LeadProtocol.workerPrompt(job: job, step: step), LeadProtocol.fixPrompt(job: job, step: step, failures: [result]),
+                     LeadProtocol.reviewPrompt(step: step, criterion: "criterion \(key)")] {
+            check(!text.contains(key))
+        }
+    }
+
+    func promptsCarryTheRules() {
+        let plan = LeadProtocol.planPrompt(request: "do it", folder: "/tmp/x", readOnly: true, dirtyNote: nil, projectNotes: nil)
+        check(plan.contains("at least one check") && plan.contains("exits 0") && plan.contains("commit"))
+        check(plan.contains("inside the folder") && plan.contains("read-only"))
+        let writable = LeadProtocol.planPrompt(request: "do it", folder: "/tmp/x", readOnly: false, dirtyNote: nil, projectNotes: nil)
+        check(!writable.contains("read-only"))
+        let step = Step(id: 1, title: "Edit", instructions: "Add it.", checks: [Check(kind: .command, value: "make test")],
+                        lastFailure: "tests broke")
+        let now = Date(timeIntervalSince1970: 0)
+        var job = Job(id: "j", request: "r", folder: "/tmp/x", createdAt: now, updatedAt: now)
+        job.plan = JobPlan(goal: "The goal", steps: [step])
+        let worker = LeadProtocol.workerPrompt(job: job, step: step)
+        check(worker.contains("The goal") && worker.contains("Add it.") && worker.contains("make test"))
+        check(worker.contains("The last attempt failed the checks:") && worker.contains("tests broke"))
+        let long = String(repeating: "x", count: 3000)
+        let fix = LeadProtocol.fixPrompt(job: job, step: step, failures: [CheckResult(check: step.checks[0], verdict: .fail, evidence: long)])
+        check(fix.contains("make test") && fix.contains("fail") && fix.contains(String(repeating: "x", count: 1500)) && !fix.contains(String(repeating: "x", count: 1501)))
     }
 }
