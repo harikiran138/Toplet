@@ -5,6 +5,15 @@ import Foundation
 struct AgentTests {
     func run() {
         current = "AgentTests.jobRoundTripsThroughJSON"; jobRoundTripsThroughJSON()
+        current = "AgentTests.machineHappyPath"; machineHappyPath()
+        current = "AgentTests.machineRequiresApprovalBeforeWork"; machineRequiresApprovalBeforeWork()
+        current = "AgentTests.machineDoubleApproveIsNoOp"; machineDoubleApproveIsNoOp()
+        current = "AgentTests.machineRetryThenBlock"; machineRetryThenBlock()
+        current = "AgentTests.machineReplanNeedsReapproval"; machineReplanNeedsReapproval()
+        current = "AgentTests.machineRejectsBadPlans"; machineRejectsBadPlans()
+        current = "AgentTests.machineBudgetStops"; machineBudgetStops()
+        current = "AgentTests.machineDenialsWaitForOwner"; machineDenialsWaitForOwner()
+        current = "AgentTests.machineFinalStatesAndCheckResults"; machineFinalStatesAndCheckResults()
     }
 
     func runAsync() async {}
@@ -38,5 +47,179 @@ struct AgentTests {
         check(StepStatus.verifying.rawValue == "verifying")
         check(Verdict.cannotCheck.rawValue == "cannot_check")
         check(CheckKind.fileExists.rawValue == "file_exists")
+    }
+
+    // MARK: State machine
+
+    private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
+    private let t1 = Date(timeIntervalSince1970: 1_796_000_100)
+    private let build = Check(kind: .command, value: "swift build", expect: "Build complete")
+
+    private func newJob(settings: JobSettings = JobSettings()) -> Job {
+        Job(id: "j1", request: "build", folder: "/tmp/app", settings: settings, createdAt: t0, updatedAt: t0)
+    }
+
+    private func plan(steps: Int = 2, question: String? = nil) -> JobPlan {
+        JobPlan(goal: "Ship", question: question, steps: (1...max(steps, 1)).map {
+            Step(id: $0, title: "Step \($0)", instructions: "Do \($0)", checks: [build])
+        })
+    }
+
+    private func pass(_ evidence: String = "ok") -> [CheckResult] { [CheckResult(check: build, verdict: .pass, evidence: evidence)] }
+    private func fail(_ evidence: String) -> [CheckResult] { [CheckResult(check: build, verdict: .fail, evidence: evidence)] }
+
+    private func apply(_ job: Job, _ events: JobEvent...) -> Job {
+        events.reduce(job) { JobMachine.apply($1, to: $0, now: t1) }
+    }
+
+    /// A job already approved and working on a two-step plan.
+    private func workingJob(settings: JobSettings = JobSettings()) -> Job {
+        apply(newJob(settings: settings), .started, .planned(plan()), .approved)
+    }
+
+    func machineHappyPath() {
+        var job = newJob()
+        check(JobMachine.next(job) == .waitForOwner("queued"))
+        job = apply(job, .started)
+        check(job.state == .planning && JobMachine.next(job) == .plan)
+        job = apply(job, .planned(plan()))
+        check(job.state == .awaitingApproval && JobMachine.next(job) == .waitForOwner("approve the plan"))
+        job = apply(job, .approved)
+        check(job.state == .working && JobMachine.next(job) == .runStep(1))
+        for id in 1...2 {
+            job = apply(job, .stepStarted(id, session: "s\(id)"))
+            check(job.plan?.steps[id - 1].status == .running && job.plan?.steps[id - 1].workerSession == "s\(id)")
+            job = apply(job, .stepFinished(id, denials: []))
+            check(JobMachine.next(job) == .verifyStep(id))
+            job = apply(job, .checked(id, pass()))
+            check(job.plan?.steps[id - 1].status == .passed)
+            if id == 1 { check(JobMachine.next(job) == .runStep(2)) }
+        }
+        check(JobMachine.next(job) == .writeReport && job.state == .working)
+        job = apply(job, .reported("All done."))
+        check(job.state == .done && job.report == "All done." && JobMachine.next(job) == .finished)
+        check(job.updatedAt == t1 && job.createdAt == t0)
+    }
+
+    func machineRequiresApprovalBeforeWork() {
+        let job = apply(newJob(), .started, .planned(plan()))
+        check(JobMachine.next(job) == .waitForOwner("approve the plan"))
+        // Step events before approval do not move the job into work.
+        check(job.state == .awaitingApproval && job.plan?.steps.allSatisfy { $0.status == .pending } == true)
+    }
+
+    func machineDoubleApproveIsNoOp() {
+        let working = workingJob()
+        let again = JobMachine.apply(.approved, to: working, now: Date(timeIntervalSince1970: 1_797_000_000))
+        check(again == working)
+        // Approving a job that is not waiting changes nothing, not even updatedAt.
+        let queued = newJob()
+        check(JobMachine.apply(.approved, to: queued, now: t1) == queued)
+        let planning = apply(newJob(), .started)
+        check(JobMachine.apply(.approved, to: planning, now: t1) == planning)
+    }
+
+    func machineRetryThenBlock() {
+        var job = workingJob()   // maxRetries 2
+        job = apply(job, .stepStarted(1, session: nil), .stepFinished(1, denials: []), .checked(1, fail("build broke\nline two")))
+        check(job.plan?.steps[0].status == .failed && job.plan?.steps[0].lastFailure == "build broke\nline two")
+        check(JobMachine.next(job) == .decideFix(1))
+        job = apply(job, .fixDecision(1, .retry))
+        check(job.plan?.steps[0].attempts == 1 && job.plan?.steps[0].status == .pending && JobMachine.next(job) == .runStep(1))
+        job = apply(job, .stepStarted(1, session: nil), .stepFinished(1, denials: []), .checked(1, fail("still broken")), .fixDecision(1, .retry))
+        check(job.plan?.steps[0].attempts == 2 && job.state == .working)
+        job = apply(job, .stepStarted(1, session: nil), .stepFinished(1, denials: []), .checked(1, fail("third failure\nmore")))
+        check(JobMachine.next(job) == .decideFix(1) && job.plan?.steps[0].attempts == 2)
+        // At the cap a retry becomes a block.
+        let capped = apply(job, .fixDecision(1, .retry))
+        check(capped.state == .blocked && capped.reason == "step 1 failed: third failure")
+        check(capped.plan?.steps[0].attempts == 2 && JobMachine.next(capped) == .writeReport)
+        let blocked = apply(job, .fixDecision(1, .block))
+        check(blocked.state == .blocked && blocked.reason == "step 1 failed: third failure")
+        check(JobMachine.next(apply(blocked, .reported("Stopped."))) == .finished)
+    }
+
+    func machineReplanNeedsReapproval() {
+        var job = workingJob()   // maxReplans 1
+        job = apply(job, .stepStarted(1, session: nil), .stepFinished(1, denials: []), .checked(1, fail("nope")), .fixDecision(1, .replan))
+        check(job.state == .planning && job.plan == nil && job.replans == 1 && JobMachine.next(job) == .plan)
+        job = apply(job, .planned(plan(steps: 1)))
+        check(job.state == .awaitingApproval && JobMachine.next(job) == .waitForOwner("approve the plan"))
+        job = apply(job, .approved, .stepStarted(1, session: nil), .stepFinished(1, denials: []), .checked(1, fail("again")))
+        job = apply(job, .fixDecision(1, .replan))
+        check(job.state == .blocked && job.reason == "step 1 failed: again" && job.replans == 1)
+    }
+
+    func machineRejectsBadPlans() {
+        let noChecks = JobPlan(goal: "g", steps: [Step(id: 1, title: "t", instructions: "i", checks: [])])
+        var job = apply(newJob(), .started, .planned(noChecks))
+        check(job.state == .blocked && job.reason == "the plan had a step with no checks" && job.plan == nil)
+        check(JobMachine.next(job) == .writeReport)
+        job = apply(newJob(), .started, .planned(JobPlan(goal: "g", steps: [])))
+        check(job.state == .blocked && job.reason == "the plan had a step with no checks")
+        job = apply(newJob(), .started, .planned(plan(question: "Which database?")))
+        check(job.state == .blocked && job.reason == "Which database?")
+        check(JobMachine.next(apply(job, .reported("Asked."))) == .finished)
+        job = apply(newJob(), .started, .planRejected("too vague"))
+        check(job.state == .blocked && job.reason == "too vague")
+    }
+
+    func machineBudgetStops() {
+        var job = workingJob()   // cap 3
+        job = apply(job, .spent(2.3))
+        check(job.notices.isEmpty && job.state == .working)
+        job = apply(job, .spent(0.1))
+        check(job.notices == ["80% of the $3 budget used"] && job.state == .working)
+        job = apply(job, .spent(0.2))
+        check(job.notices.count == 1)
+        job = apply(job, .spent(0.4))
+        check(job.state == .blocked && job.reason == "budget" && job.notices.count == 1)
+        check(JobMachine.next(job) == .writeReport)
+        check(apply(job, .reported("Out of budget.")).state == .blocked)
+        // Hitting the cap while still planning stops the job before any plan or step runs.
+        var early = apply(newJob(), .started, .spent(3.0))
+        check(early.state == .blocked && early.reason == "budget" && early.notices.count == 1)
+        early = apply(early, .reported("x"))
+        check(JobMachine.next(early) == .finished)
+    }
+
+    func machineDenialsWaitForOwner() {
+        var job = workingJob()
+        job = apply(job, .stepStarted(1, session: "s1"), .stepFinished(1, denials: ["Bash(npm install)"]))
+        check(job.pendingRules == ["Bash(npm install)"] && job.plan?.steps[0].status == .running)
+        check(JobMachine.next(job) == .waitForOwner("allow: Bash(npm install)"))
+        job = apply(job, .rulesApproved(["Bash(npm install)"]))
+        check(job.approvedRules == ["Bash(npm install)"] && job.pendingRules.isEmpty && job.state == .working)
+        check(job.plan?.steps[0].status == .pending && job.plan?.steps[0].attempts == 0 && JobMachine.next(job) == .runStep(1))
+        job = apply(job, .rulesApproved(["Bash(npm install)"]))
+        check(job.approvedRules == ["Bash(npm install)"])
+        let two = apply(workingJob(), .stepFinished(1, denials: ["Bash(a)", "Bash(b)"]))
+        check(JobMachine.next(two) == .waitForOwner("allow: Bash(a), Bash(b)"))
+    }
+
+    func machineFinalStatesAndCheckResults() {
+        // A cannot-check result does not pass the step.
+        let unsure = CheckResult(check: build, verdict: .cannotCheck, evidence: "no access")
+        let job = apply(workingJob(), .stepFinished(1, denials: []), .checked(1, pass("fine") + [unsure]))
+        check(job.plan?.steps[0].status == .failed && job.plan?.steps[0].lastFailure == "no access")
+        // Several failing results are joined by newline.
+        let both = apply(workingJob(), .checked(1, fail("one") + fail("two")))
+        check(both.plan?.steps[0].lastFailure == "one\ntwo")
+        // Reporting does not finish a job with unpassed steps.
+        let early = apply(workingJob(), .reported("early"))
+        check(early.state == .working && early.report == "early")
+        // Cancel and failure end the job; a report then ends the loop.
+        let stopped = apply(workingJob(), .cancelled)
+        check(stopped.state == .stopped && JobMachine.next(stopped) == .writeReport)
+        check(JobMachine.next(apply(stopped, .reported("r"))) == .finished)
+        let failed = apply(workingJob(), .failed("worker crashed"))
+        check(failed.state == .failed && failed.reason == "worker crashed")
+        check(apply(failed, .cancelled).state == .failed)
+        // Events round-trip through JSON for the journal.
+        let events: [JobEvent] = [.started, .planned(plan()), .stepStarted(1, session: nil), .stepFinished(1, denials: ["x"]),
+                                  .checked(1, fail("e")), .fixDecision(1, .replan), .spent(0.5), .reported("r")]
+        if let data = try? JSONEncoder().encode(events), let back = try? JSONDecoder().decode([JobEvent].self, from: data) {
+            check(back == events)
+        } else { check(false) }
     }
 }
