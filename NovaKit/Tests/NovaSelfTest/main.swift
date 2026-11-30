@@ -1312,6 +1312,8 @@ Task { @MainActor in
     await SafetyTests().runAsync()
     current = "EventLogTests.run"
     EventLogTests().run()
+    current = "AgentTests.run"
+    AgentTests().run()
     #if NOVA_FAULTS
     current = "FaultTests.run"
     await FaultTests().run()
@@ -1328,6 +1330,8 @@ Task { @MainActor in
     await BrainTests().run()
     current = "MeetingTests.run"
     await MeetingTests().run()
+    current = "AgentTests.runAsync"
+    await AgentTests().runAsync()
     current = "GitAsyncTests.sinceOpenedAndWorktreesWithRealGit"
     await GitAsyncTests().sinceOpenedAndWorktreesWithRealGit()
     print("conversation-flow cases: \(ConversationFlowTests.cases)")

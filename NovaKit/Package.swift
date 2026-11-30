@@ -24,6 +24,7 @@ let package = Package(
         .library(name: "NovaBrain", targets: ["NovaBrain"]),
         .library(name: "NovaHost", targets: ["NovaHost"]),
         .library(name: "NovaMeeting", targets: ["NovaMeeting"]),
+        .library(name: "NovaAgentCore", targets: ["NovaAgentCore"]),
     ],
     targets: [
         .target(name: "NovaCore"),
@@ -43,6 +44,8 @@ let package = Package(
         // In-person meetings, fully offline: speaker turns (sherpa-onnx helper), per-turn language among the user's
         // languages, Whisper (whisper.cpp) transcripts. Setup: NovaKit/Helpers/setup-meeting.sh.
         .target(name: "NovaMeeting", dependencies: ["NovaCore"]),
+        // Nova Agent: background jobs run through Claude Code workers. The job model, state machine, journal and runner.
+        .target(name: "NovaAgentCore", dependencies: ["NovaCore", "NovaClaudeConnector"]),
         .target(
             name: "NovaCompanionUI",
             dependencies: [
@@ -58,12 +61,13 @@ let package = Package(
                 "NovaSessionManager", "NovaActivityMonitor", "NovaCompanionUI", "NovaSettings", "NovaPermissions", "NovaBrain",
             ]
         ),
+        .executableTarget(name: "NovaAgent", dependencies: ["NovaCore", "NovaClaudeConnector", "NovaAgentCore"]),
         // Read-only command-line checks (--probe, --turn-report, ...) that Nova.app used to carry.
         .executableTarget(
             name: "NovaCLI",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools", "NovaBrain", "NovaMeeting",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaTools", "NovaBrain", "NovaMeeting", "NovaAgentCore",
             ]
         ),
         // Run with `swift run NovaSelfTest` (see the file's header for why it is not a test target).
@@ -71,7 +75,7 @@ let package = Package(
             name: "NovaSelfTest",
             dependencies: [
                 "NovaCore", "NovaVoice", "NovaConversation", "NovaClaudeConnector", "NovaActivityMonitor",
-                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost", "NovaTools", "NovaBrain", "NovaMeeting",
+                "NovaCompanionUI", "NovaEmotion", "NovaSettings", "NovaSessionManager", "NovaPermissions", "NovaHost", "NovaTools", "NovaBrain", "NovaMeeting", "NovaAgentCore",
             ],
             path: "Tests/NovaSelfTest",
             exclude: ["Fixtures"] // read from the source folder at run time
