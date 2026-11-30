@@ -81,7 +81,7 @@ public struct GitWorkspace: Workspace {
     /// "1 file changed, 1 insertion(+); 2 new files". Workers do not commit, so HEAD is still the branch's base.
     public func diffStat(folder: URL) async -> String? {
         let diff = await Self.git(["-C", folder.path, "diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"], hardened: true)
-        let status = await Self.git(["-C", folder.path, "status", "--porcelain"], hardened: true)
+        let status = await Self.git(["-C", folder.path, "status", "--porcelain", "--untracked-files=all"], hardened: true)
         guard diff.ok, status.ok else { return nil }
         let summary = diff.out.split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
         let untracked = status.out.split(separator: "\n").filter { $0.hasPrefix("??") }.count

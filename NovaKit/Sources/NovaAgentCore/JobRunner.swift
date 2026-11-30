@@ -132,8 +132,14 @@ public actor JobRunner {
             case .decideFix(let n): next = await decideFix(job, n)
             case .writeReport: next = await writeReport(job)
             }
-            // An action whose event changed nothing would repeat forever.
-            current = next == job ? nil : next
+            if let next, next == job {
+                // An action whose event changed nothing would repeat forever; end the job with a reason instead.
+                let stuck = !Self.isFinal(job.state)
+                current = stuck ? record(id, .failed("Nova stopped making progress on this job.")) : nil
+                if current == job { current = nil }
+            } else {
+                current = next
+            }
         }
         active = nil
         loop = nil
@@ -246,11 +252,11 @@ public actor JobRunner {
                       allowedTools: Self.leadTools, permissionMode: "default", resume: nil, role: "lead")
     }
 
-    /// What is left of the budget for one call, or nil when it is under a cent. Appending `.spent(0)` then blocks the
-    /// job with reason "budget", because the machine counts under a cent left as spent.
+    /// What is left of the budget for one call (never under a cent), or nil when the machine counts the budget as
+    /// spent. The test is the machine's own, so appending `.spent(0)` then always blocks the job with reason "budget".
     private func callBudget(_ job: Job) -> Double? {
-        let left = job.settings.budgetUSD - job.spentUSD
-        return left >= Self.minimumCallBudget ? left : nil
+        if job.spentUSD >= job.settings.budgetUSD - Self.minimumCallBudget { return nil }
+        return max(job.settings.budgetUSD - job.spentUSD, Self.minimumCallBudget)
     }
 
     /// The job's prepared workspace; prepared again after a restart. A failure fails the job.
@@ -261,8 +267,19 @@ public actor JobRunner {
             prepared[job.id] = ws
             return ws
         } catch {
-            _ = record(job.id, .failed("Nova could not set up its copy of the folder: \(error)"))
+            _ = record(job.id, .failed(Self.describe(error)))
             return nil
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error as? WorkspaceError {
+        case .pathInUse(let path)?:
+            return "Nova could not set up its copy of the folder: \(path) is already used by something else."
+        case .gitFailed(let message)?:
+            return "Nova could not set up its copy of the folder: git said \(message.isEmpty ? "nothing" : message)"
+        case nil:
+            return "Nova could not set up its copy of the folder: \(error.localizedDescription)"
         }
     }
 

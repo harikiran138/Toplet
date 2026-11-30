@@ -68,6 +68,10 @@ struct AgentTests {
         current = "AgentTests.runnerStartsOnARealRepo"; await runnerStartsOnARealRepo()
         current = "AgentTests.diffStatCountsChangesAndUntracked"; await diffStatCountsChangesAndUntracked()
         current = "AgentTests.reportNamesWhatTheOwnerMustDo"; reportNamesWhatTheOwnerMustDo()
+        current = "AgentTests.runnerReadOnlyJob"; await runnerReadOnlyJob()
+        current = "AgentTests.runnerFixCallFailureBlocks"; await runnerFixCallFailureBlocks()
+        current = "AgentTests.runnerReportsEveryChange"; await runnerReportsEveryChange()
+        current = "AgentTests.runnerResumeAllPicksUpEveryUnfinishedJob"; await runnerResumeAllPicksUpEveryUnfinishedJob()
     }
 
     func jobRoundTripsThroughJSON() {
@@ -1016,17 +1020,19 @@ private final class FakeWorkspace: Workspace, @unchecked Sendable {
     let folder: URL
     let dirtyNote: String?
     let readOnly: Bool
+    let failFor: Set<String>
     private var count = 0
     var prepareCount: Int { lock.lock(); defer { lock.unlock() }; return count }
 
-    init(folder: URL, dirtyNote: String? = nil, readOnly: Bool = false) {
-        self.folder = folder; self.dirtyNote = dirtyNote; self.readOnly = readOnly
+    init(folder: URL, dirtyNote: String? = nil, readOnly: Bool = false, failFor: Set<String> = []) {
+        self.folder = folder; self.dirtyNote = dirtyNote; self.readOnly = readOnly; self.failFor = failFor
     }
 
     private func countCall() { lock.lock(); count += 1; lock.unlock() }
 
     func prepare(jobID: String, folder: URL, paths: AgentPaths) async throws -> PreparedWorkspace {
         countCall()
+        if failFor.contains(jobID) { throw WorkspaceError.pathInUse("/tmp/elsewhere") }
         return PreparedWorkspace(folder: self.folder, readOnly: readOnly, dirtyNote: dirtyNote,
                                  allowlist: ["Read", "Grep", "Glob", "Bash(git status)"], projectNotes: nil)
     }
@@ -1077,13 +1083,15 @@ extension AgentTests {
     }
 
     private func rig(_ claude: ScriptedClaude, checks: FakeChecks = FakeChecks(), dirtyNote: String? = nil,
-                     paths: AgentPaths? = nil, workspace: FakeWorkspace? = nil) -> Rig {
+                     paths: AgentPaths? = nil, readOnly: Bool = false, failFor: Set<String> = [],
+                     onChange: @Sendable @escaping (Job) -> Void = { _ in }) -> Rig {
         let paths = paths ?? AgentPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("nova-runner-\(UUID().uuidString)"))
         let folder = paths.root.appendingPathComponent("project")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let workspace = workspace ?? FakeWorkspace(folder: folder, dirtyNote: dirtyNote)
+        let workspace = FakeWorkspace(folder: folder, dirtyNote: dirtyNote, readOnly: readOnly, failFor: failFor)
         let journal = JobJournal(paths: paths)
-        let runner = JobRunner(journal: journal, claude: claude, workspace: workspace, checks: checks, paths: paths)
+        let runner = JobRunner(journal: journal, claude: claude, workspace: workspace, checks: checks, paths: paths,
+                               onChange: onChange)
         return Rig(runner: runner, paths: paths, journal: journal, workspace: workspace, folder: folder)
     }
 
@@ -1408,5 +1416,90 @@ extension AgentTests {
         let plain = area.root.appendingPathComponent("plain")
         try? FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         do { let value = await ws.diffStat(folder: plain); check(value == nil) }
+    }
+
+    func runnerReadOnlyJob() async {
+        let claude = ScriptedClaude(lead: [planAnswer()], worker: [workerAnswer("w1")])
+        let r = rig(claude, readOnly: true); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "read it", folder: r.folder, settings: settings())
+            check(started.readOnly)
+            await r.runner.waitUntilIdle()
+            check(claude.requests("lead").first?.prompt.contains("read-only") == true)
+            _ = await r.runner.approve(started.id)
+            await r.runner.waitUntilIdle()
+            let job = await r.runner.job(started.id)
+            check(claude.requests("worker").first?.permissionMode == "default")
+            check(job?.state == .done && job?.readOnly == true)
+            check(job?.report.map { !$0.contains("nova/") && $0.contains("read-only") } == true)
+        } catch { check(false) }
+    }
+
+    func runnerFixCallFailureBlocks() async {
+        for fix in [ClaudeResult(ok: false, costUSD: 0.01, error: "Claude Code did not finish in 15 minutes"),
+                    ClaudeResult(ok: true, structured: "garbage", costUSD: 0.01)] {
+            let claude = ScriptedClaude(lead: [planAnswer(), fix], worker: [workerAnswer("w1"), workerAnswer("w2")])
+            let r = rig(claude, checks: FakeChecks([(.fail, "Expected 42, got 41\nexit 1")]))
+            defer { try? FileManager.default.removeItem(at: r.paths.root) }
+            do {
+                let started = try await r.runner.start(request: "x", folder: r.folder, settings: settings())
+                await r.runner.waitUntilIdle()
+                _ = await r.runner.approve(started.id)
+                await r.runner.waitUntilIdle()
+                let job = await r.runner.job(started.id)
+                check(job?.state == .blocked && job?.reason == "step 1 failed: Expected 42, got 41")
+                check(claude.requests("worker").count == 1 && job?.report?.contains("✗ 1. Step 1: Expected 42, got 41") == true)
+            } catch { check(false) }
+        }
+    }
+
+    func runnerReportsEveryChange() async {
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock(); private var jobs: [Job] = []
+            func add(_ job: Job) { lock.lock(); jobs.append(job); lock.unlock() }
+            var all: [Job] { lock.lock(); defer { lock.unlock() }; return jobs }
+        }
+        let seen = Seen()
+        let claude = ScriptedClaude(lead: [planAnswer()], worker: [workerAnswer("w1")])
+        let r = rig(claude, onChange: { seen.add($0) }); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "x", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            _ = await r.runner.approve(started.id)
+            await r.runner.waitUntilIdle()
+            let lines = (try? String(contentsOf: r.paths.job(started.id).appendingPathComponent("journal.jsonl"), encoding: .utf8))?
+                .split(separator: "\n").count ?? 0
+            check(seen.all.count == lines + 1)                               // the created job, then one per event
+            check(seen.all.first?.state == .queued && seen.all.last?.state == .done)
+            check(Set(seen.all.map(\.state)).isSuperset(of: [.planning, .awaitingApproval, .working, .done]))
+            do { let value = await r.runner.job(started.id); check(seen.all.last == value) }
+        } catch { check(false) }
+    }
+
+    func runnerResumeAllPicksUpEveryUnfinishedJob() async {
+        let broken = "j20261130-000001-0001", unreported = "j20261130-000002-0002", queued = "j20261130-000003-0003"
+        let finished = "j20261130-000004-0004", waiting = "j20261130-000005-0005"
+        let claude = ScriptedClaude(lead: [planAnswer()])
+        let r = rig(claude, failFor: [broken]); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        func make(_ id: String, _ offset: TimeInterval, _ events: [JobEvent]) {
+            let at = Date(timeIntervalSince1970: 1_796_000_000 + offset)
+            try? r.journal.create(Job(id: id, request: "request \(id)", folder: r.folder.path, createdAt: at, updatedAt: at))
+            for event in events { _ = try? r.journal.append(id, event, at: at) }
+        }
+        make(broken, 1, [.started])
+        make(unreported, 2, [.started, .planRejected("Claude gave no plan.")])
+        make(queued, 3, [])
+        make(finished, 4, [.started, .planRejected("x"), .reported("old")])
+        make(waiting, 5, [.started, .planned(plan(steps: 1))])
+        await r.runner.resumeAll()
+        await r.runner.waitUntilIdle()
+        let jobs = Dictionary(uniqueKeysWithValues: r.journal.all().map { ($0.id, $0) })
+        check(jobs[broken]?.state == .failed && jobs[broken]?.reason?.contains("already used by something else") == true)
+        check(jobs[broken]?.report != nil)
+        check(jobs[unreported]?.state == .blocked && jobs[unreported]?.report?.contains("make the request clearer") == true)
+        check(jobs[queued]?.state == .awaitingApproval && claude.requests("lead").count == 1)
+        check(claude.requests("lead").first?.prompt.contains("request \(queued)") == true)
+        check(jobs[finished]?.report == "old" && jobs[waiting]?.state == .awaitingApproval && jobs[waiting]?.report == nil)
+        check(r.workspace.prepareCount == 2)                                 // the broken job and the queued one
     }
 }
