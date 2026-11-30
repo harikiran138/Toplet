@@ -43,6 +43,17 @@ struct AgentTests {
         current = "AgentTests.subfolderWorktreeKeepsTheRelativePath"; await subfolderWorktreeKeepsTheRelativePath()
         current = "AgentTests.resumeReusesTheWorktree"; await resumeReusesTheWorktree()
         current = "AgentTests.claudeMdSymlinkOutsideTheRepoIsIgnored"; await claudeMdSymlinkOutsideTheRepoIsIgnored()
+        current = "AgentTests.emptyCheckFailsWithoutRunning"; await emptyCheckFailsWithoutRunning()
+        current = "AgentTests.commandCheckPassAndFail"; await commandCheckPassAndFail()
+        current = "AgentTests.commandCheckExpectMismatchFails"; await commandCheckExpectMismatchFails()
+        current = "AgentTests.commandCheckTimesOut"; await commandCheckTimesOut()
+        current = "AgentTests.commandCheckEvidenceIsTheTail"; await commandCheckEvidenceIsTheTail()
+        current = "AgentTests.fileExistsCheck"; await fileExistsCheck()
+        current = "AgentTests.fileExistsRejectsEscapes"; await fileExistsRejectsEscapes()
+        current = "AgentTests.reviewUsesVerifierAnswer"; await reviewUsesVerifierAnswer()
+        current = "AgentTests.reviewWithBadAnswerCannotCheck"; await reviewWithBadAnswerCannotCheck()
+        current = "AgentTests.reviewFailureCannotCheckAndCostCounts"; await reviewFailureCannotCheckAndCostCounts()
+        current = "AgentTests.reviewCostSumsAndBudgetGuards"; await reviewCostSumsAndBudgetGuards()
     }
 
     func jobRoundTripsThroughJSON() {
@@ -752,5 +763,180 @@ extension AgentTests {
             check(false)
         } catch { check((error as? WorkspaceError) == .pathInUse(area.paths.worktree("j8").path)) }
         _ = shell(["git", "worktree", "remove", "--force", area.paths.worktree("j8").path], in: area.repo)
+    }
+}
+
+// MARK: Checks
+
+private final class FakeClaude: ClaudeRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var queue: [ClaudeResult]
+    private(set) var requests: [ClaudeRequest] = []
+    init(_ answers: [ClaudeResult]) { queue = answers }
+    func run(_ request: ClaudeRequest) async -> ClaudeResult { take(request) }
+    private func take(_ request: ClaudeRequest) -> ClaudeResult {
+        lock.lock(); defer { lock.unlock() }
+        requests.append(request)
+        return queue.isEmpty ? ClaudeResult(ok: false, error: "none left") : queue.removeFirst()
+    }
+}
+
+extension AgentTests {
+    private func tempFolder() -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-checks-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private var sampleStep: Step { Step(id: 1, title: "Do it", instructions: "Do the thing.", checks: []) }
+
+    private func runChecks(_ checks: [Check], claude: FakeClaude = FakeClaude([]), in dir: URL, budget: Double = 1,
+                           timeout: TimeInterval = 600) async -> (results: [CheckResult], costUSD: Double) {
+        await CheckRunner(claude: claude, timeout: timeout).run(checks, step: sampleStep, in: dir, model: "haiku", budgetUSD: budget)
+    }
+
+    private func verdictAnswer(_ verdict: String, _ evidence: String, cost: Double = 0.01) -> ClaudeResult {
+        ClaudeResult(ok: true, structured: #"{"verdict":"\#(verdict)","evidence":"\#(evidence)"}"#, costUSD: cost)
+    }
+
+    func emptyCheckFailsWithoutRunning() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let claude = FakeClaude([])
+        let r = await runChecks([Check(kind: .command, value: "  \n"), Check(kind: .fileExists, value: ""), Check(kind: .review, value: " ")],
+                                claude: claude, in: dir)
+        check(r.results.map(\.verdict) == [.fail, .fail, .fail])
+        check(r.results.allSatisfy { $0.evidence == "This check is empty." })
+        check(claude.requests.isEmpty)
+    }
+
+    func commandCheckPassAndFail() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let r = await runChecks([Check(kind: .command, value: "true"), Check(kind: .command, value: "false"),
+                                 Check(kind: .command, value: "echo hello", expect: "hello"),
+                                 Check(kind: .command, value: "pwd > where.txt; cat")], in: dir)
+        check(r.results.map(\.verdict) == [.pass, .fail, .pass, .pass])
+        check(r.results[1].evidence.hasSuffix("exit 1"))
+        check(r.results[0].evidence == "exit 0")
+        check(r.results[2].evidence == "hello\nexit 0")
+        // Runs in the folder, stdin closed (cat returned at once).
+        let where_ = (try? String(contentsOf: dir.appendingPathComponent("where.txt"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        check(where_.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path == dir.resolvingSymlinksInPath().path } == true)
+    }
+
+    func commandCheckExpectMismatchFails() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let r = await runChecks([Check(kind: .command, value: "echo hello", expect: "goodbye"),
+                                 Check(kind: .command, value: "echo goodbye; exit 3", expect: "goodbye")], in: dir)
+        check(r.results.map(\.verdict) == [.fail, .fail])
+        check(r.results[0].evidence.hasSuffix("exit 0"))
+        check(r.results[1].evidence.hasSuffix("exit 3"))
+    }
+
+    func commandCheckTimesOut() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let r = await runChecks([Check(kind: .command, value: "exec sleep 30")], in: dir, timeout: 0.5)
+        check(r.results.first?.verdict == .fail)
+        check(r.results.first?.evidence == "The check did not finish in 10 minutes.")
+    }
+
+    func commandCheckEvidenceIsTheTail() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let r = await runChecks([Check(kind: .command, value: "printf 'START'; head -c 3000 /dev/zero | tr '\\0' 'x'; echo END")], in: dir)
+        let evidence = r.results.first?.evidence ?? ""
+        check(!evidence.contains("START"))
+        check(evidence.contains("END"))
+        check(evidence.hasSuffix("exit 0"))
+        check(evidence.count <= 1_500 + 10)
+    }
+
+    func fileExistsCheck() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try? "x".write(to: dir.appendingPathComponent("sub/a.txt"), atomically: true, encoding: .utf8)
+        let r = await runChecks([Check(kind: .fileExists, value: "sub/a.txt"), Check(kind: .fileExists, value: "sub"),
+                                 Check(kind: .fileExists, value: "sub/nope.txt"), Check(kind: .fileExists, value: "./sub/../sub/a.txt")], in: dir)
+        check(r.results.map(\.verdict) == [.pass, .pass, .fail, .pass])
+    }
+
+    func fileExistsRejectsEscapes() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let outside = tempFolder(); defer { try? FileManager.default.removeItem(at: outside) }
+        try? "x".write(to: outside.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
+        try? FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("link"), withDestinationURL: outside)
+        try? FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("filelink"), withDestinationURL: outside.appendingPathComponent("secret.txt"))
+        let up = "../" + outside.lastPathComponent + "/secret.txt"
+        let r = await runChecks([Check(kind: .fileExists, value: "../x"), Check(kind: .fileExists, value: up),
+                                 Check(kind: .fileExists, value: outside.appendingPathComponent("secret.txt").path),
+                                 Check(kind: .fileExists, value: "/etc/hosts"), Check(kind: .fileExists, value: "link/secret.txt"),
+                                 Check(kind: .fileExists, value: "filelink")], in: dir)
+        check(r.results.map(\.verdict) == Array(repeating: .fail, count: 6))
+        check(r.results.allSatisfy { $0.evidence == "The path is outside the job folder." })
+    }
+
+    func reviewUsesVerifierAnswer() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let claude = FakeClaude([verdictAnswer("fail", "no test added", cost: 0.02)])
+        let r = await runChecks([Check(kind: .review, value: "a test was added")], claude: claude, in: dir, budget: 0.5)
+        check(r.results.first?.verdict == .fail)
+        check(r.results.first?.evidence == "no test added")
+        check(r.costUSD == 0.02)
+        let req = claude.requests.first
+        check(req?.role == "verifier")
+        check(req?.model == "haiku")
+        check(req?.budgetUSD == 0.5)
+        check(req?.schema == LeadProtocol.reviewSchema)
+        check(req?.allowedTools == ["Read", "Grep", "Glob"])
+        check(req?.permissionMode == "default")
+        check(req?.resume == nil)
+        check(req?.prompt == LeadProtocol.reviewPrompt(step: sampleStep, criterion: "a test was added"))
+    }
+
+    func reviewWithBadAnswerCannotCheck() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let claude = FakeClaude([ClaudeResult(ok: true, structured: nil, costUSD: 0.01),
+                                 ClaudeResult(ok: true, structured: "not json", costUSD: 0.01),
+                                 ClaudeResult(ok: true, structured: #"{"verdict":"maybe","evidence":"x"}"#, costUSD: 0.01)])
+        let c = Check(kind: .review, value: "ok?")
+        let r = await runChecks([c, c, c], claude: claude, in: dir)
+        check(r.results.map(\.verdict) == [.cannotCheck, .cannotCheck, .cannotCheck])
+        check(r.results.allSatisfy { $0.evidence == "The verifier's answer could not be read." })
+        check(abs(r.costUSD - 0.03) < 1e-9)
+    }
+
+    func reviewFailureCannotCheckAndCostCounts() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let claude = FakeClaude([ClaudeResult(ok: false, costUSD: 0.04, error: "Claude stopped: error_max_budget_usd"),
+                                 ClaudeResult(ok: false, costUSD: 0.01)])
+        let c = Check(kind: .review, value: "ok?")
+        let r = await runChecks([c, c], claude: claude, in: dir)
+        check(r.results.map(\.verdict) == [.cannotCheck, .cannotCheck])
+        check(r.results[0].evidence == "Claude stopped: error_max_budget_usd")
+        check(r.results[1].evidence == "The verifier's answer could not be read.")
+        check(abs(r.costUSD - 0.05) < 1e-9)
+    }
+
+    func reviewCostSumsAndBudgetGuards() async {
+        let dir = tempFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let claude = FakeClaude([verdictAnswer("pass", "one", cost: 0.10), verdictAnswer("pass", "two", cost: 0.20)])
+        let c = Check(kind: .review, value: "ok?")
+        let r = await runChecks([c, Check(kind: .command, value: "false"), c], claude: claude, in: dir, budget: 1)
+        // Every check ran, in order, even after a failure.
+        check(r.results.map(\.verdict) == [.pass, .fail, .pass])
+        check(abs(r.costUSD - 0.30) < 1e-9)
+        // The second call is given what is left after the first.
+        check(claude.requests.count == 2)
+        check(abs((claude.requests.last?.budgetUSD ?? 0) - 0.90) < 1e-9)
+        // Budget below one cent: no call.
+        let none = FakeClaude([verdictAnswer("pass", "x")])
+        let low = await runChecks([c], claude: none, in: dir, budget: 0.005)
+        check(low.results.first?.verdict == .cannotCheck)
+        check(low.results.first?.evidence == "No budget left to run this review.")
+        check(low.costUSD == 0)
+        check(none.requests.isEmpty)
+        // Budget runs out during the list: the later review is not called.
+        let tight = FakeClaude([verdictAnswer("pass", "a", cost: 0.095), verdictAnswer("pass", "b")])
+        let t = await runChecks([c, c], claude: tight, in: dir, budget: 0.1)
+        check(t.results.map(\.verdict) == [.pass, .cannotCheck])
+        check(tight.requests.count == 1)
     }
 }
