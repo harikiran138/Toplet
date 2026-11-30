@@ -9,13 +9,17 @@ public struct ResultStats: Equatable, Sendable {
     public var apiDurationMs: Int?
     public var numTurns: Int?
     public var isError: Bool?
+    /// The result's own `subtype` (`success`, `error_max_budget_usd`, ...).
+    public var subtype: String?
     public var inputTokens: Int?
     public var outputTokens: Int?
     public var cacheReadTokens: Int?
     public var cacheCreationTokens: Int?
 
     public init(durationMs: Int? = nil, apiDurationMs: Int? = nil, numTurns: Int? = nil, isError: Bool? = nil,
-                inputTokens: Int? = nil, outputTokens: Int? = nil, cacheReadTokens: Int? = nil, cacheCreationTokens: Int? = nil) {
+                inputTokens: Int? = nil, outputTokens: Int? = nil, cacheReadTokens: Int? = nil, cacheCreationTokens: Int? = nil,
+                subtype: String? = nil) {
+        self.subtype = subtype
         self.durationMs = durationMs
         self.apiDurationMs = apiDurationMs
         self.numTurns = numTurns
@@ -33,7 +37,8 @@ public struct ResultStats: Equatable, Sendable {
                            numTurns: int(o["num_turns"]), isError: o["is_error"] as? Bool,
                            inputTokens: int(usage["input_tokens"]), outputTokens: int(usage["output_tokens"]),
                            cacheReadTokens: int(usage["cache_read_input_tokens"]),
-                           cacheCreationTokens: int(usage["cache_creation_input_tokens"]))
+                           cacheCreationTokens: int(usage["cache_creation_input_tokens"]),
+                           subtype: o["subtype"] as? String)
     }
 }
 

@@ -97,6 +97,7 @@ public struct ClaudeCLI: ClaudeRunning {
         var stats: ResultStats?
         var toolCalls = 0
         var denialCount = 0
+        var finished = false
     }
 
     /// The result of the output lines of one run. `ok` here means a `result` line was seen; `run` adds the exit status.
@@ -119,7 +120,7 @@ public struct ClaudeCLI: ClaudeRunning {
                 case let .stats(stats): out.stats = stats
                 case let .structured(json): out.result.structured = json
                 case let .finished(cost, denials):
-                    out.result.ok = true
+                    out.finished = true
                     out.result.costUSD += cost
                     out.denialCount += denials.count
                     out.result.denials += denials.compactMap(\.rule)
@@ -131,6 +132,12 @@ public struct ClaudeCLI: ClaudeRunning {
                o["type"] as? String == "result" {
                 out.result.sessionID = o["session_id"] as? String
             }
+        }
+        out.result.ok = out.finished
+        // A result that says it is an error (a budget stop, an API error) is not a success, but what it cost still counts.
+        if out.finished, out.stats?.isError == true {
+            out.result.ok = false
+            out.result.error = out.stats?.subtype.map { "Claude stopped: \($0)" } ?? "Claude stopped with an error."
         }
         out.result.text = texts.joined(separator: "\n")
         return out
@@ -187,8 +194,8 @@ public struct ClaudeCLI: ClaudeRunning {
         if !buffer.isEmpty { lines.append(String(decoding: buffer, as: UTF8.self)) }
 
         var parsed = Self.parsed(lines: lines, folder: request.folder)
-        let finished = parsed.result.ok
-        parsed.result.ok = finished && status == 0 && !timedOut.value
+        let finished = parsed.finished
+        parsed.result.ok = parsed.result.ok && status == 0 && !timedOut.value
         if timedOut.value {
             parsed.result.error = Self.timeoutMessage
         } else if status != 0 {

@@ -502,6 +502,13 @@ extension AgentTests {
         check(result.denials == ["Bash(npm install)"])
         check(result.sessionID == "s9")
         check(result.structured == nil)
+        // An error result is not a success, but it still cost money and keeps its session.
+        let stop = #"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"session_id":"s7","total_cost_usd":0.05,"permission_denials":[],"result":""}"#
+        let stopped = ClaudeCLI.parse(lines: [stop], folder: URL(fileURLWithPath: "/tmp/app"))
+        check(!stopped.ok)
+        check(stopped.error?.contains("error_max_budget_usd") == true)
+        check(stopped.costUSD == 0.05)
+        check(stopped.sessionID == "s7")
         // No result line at all is not a finished run.
         check(!ClaudeCLI.parse(lines: [], folder: URL(fileURLWithPath: "/tmp/app")).ok)
     }
