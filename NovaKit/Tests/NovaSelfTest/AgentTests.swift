@@ -35,6 +35,13 @@ struct AgentTests {
     func runAsync() async {
         current = "AgentTests.missingClaudeFailsClearly"; await missingClaudeFailsClearly()
         current = "AgentTests.runnerReadsAStandInProcess"; await runnerReadsAStandInProcess()
+        current = "AgentTests.worktreeIsCutOnItsOwnBranch"; await worktreeIsCutOnItsOwnBranch()
+        current = "AgentTests.dirtyFolderIsNamedInTheNote"; await dirtyFolderIsNamedInTheNote()
+        current = "AgentTests.nonGitFolderIsReadOnly"; await nonGitFolderIsReadOnly()
+        current = "AgentTests.unbornRepoIsReadOnly"; await unbornRepoIsReadOnly()
+        current = "AgentTests.allowlistDetectsSwiftAndNpm"; allowlistDetectsSwiftAndNpm()
+        current = "AgentTests.subfolderWorktreeKeepsTheRelativePath"; await subfolderWorktreeKeepsTheRelativePath()
+        current = "AgentTests.resumeReusesTheWorktree"; await resumeReusesTheWorktree()
     }
 
     func jobRoundTripsThroughJSON() {
@@ -565,5 +572,166 @@ extension AgentTests {
             check(timedOut.error == "Claude Code did not finish in 15 minutes")
             check(Date().timeIntervalSince(started) < 10)
         } catch { check(false) }
+    }
+
+    // MARK: Workspace (real git in temp folders)
+
+    /// A temp area with `repo/` as a git repository (one commit unless `commit` is false). Local identity only.
+    private func makeRepo(commit: Bool = true) -> (root: URL, repo: URL, paths: AgentPaths) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nova-ws-\(UUID().uuidString)")
+        let repo = root.appendingPathComponent("repo")
+        try? FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        func sh(_ args: String...) { _ = shell(args, in: repo) }
+        sh("git", "init", "-q", "-b", "main")
+        sh("git", "config", "user.name", "t")
+        sh("git", "config", "user.email", "t@t")
+        if commit {
+            try? "one\n".write(to: repo.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            sh("git", "add", "a.txt")
+            sh("git", "commit", "-q", "-m", "init")
+        }
+        return (root, repo, AgentPaths(root: root.appendingPathComponent("nova")))
+    }
+
+    /// Removes the job worktree through git, then the temp area.
+    private func cleanUp(_ area: (root: URL, repo: URL, paths: AgentPaths), jobID: String) {
+        _ = shell(["git", "worktree", "remove", "--force", area.paths.worktree(jobID).path], in: area.repo)
+        try? FileManager.default.removeItem(at: area.root)
+    }
+
+    func worktreeIsCutOnItsOwnBranch() async {
+        let area = makeRepo()
+        defer { cleanUp(area, jobID: "j1") }
+        try? "Use tabs.\n".write(to: area.repo.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
+        _ = shell(["git", "add", "CLAUDE.md"], in: area.repo)
+        _ = shell(["git", "commit", "-q", "-m", "notes"], in: area.repo)
+        do {
+            let prepared = try await GitWorkspace().prepare(jobID: "j1", folder: area.repo, paths: area.paths)
+            let worktree = area.paths.worktree("j1")
+            check(!prepared.readOnly)
+            check(prepared.folder.resolvingSymlinksInPath().path == worktree.resolvingSymlinksInPath().path)
+            check(FileManager.default.fileExists(atPath: worktree.appendingPathComponent("a.txt").path))
+            check(shell(["git", "branch", "--show-current"], in: worktree).trimmingCharacters(in: .whitespacesAndNewlines) == "nova/j1")
+            check(shell(["git", "branch", "--show-current"], in: area.repo).trimmingCharacters(in: .whitespacesAndNewlines) == "main")
+            check(prepared.dirtyNote == nil)
+            check(prepared.allowlist.contains("Edit") && prepared.allowlist.contains("Write"))
+            check(prepared.projectNotes == "Use tabs.\n")
+            let mode = (try? FileManager.default.attributesOfItem(atPath: area.paths.job("j1").path)[.posixPermissions] as? Int) ?? 0
+            check(mode == 0o700)
+        } catch { check(false) }
+    }
+
+    func dirtyFolderIsNamedInTheNote() async {
+        let area = makeRepo()
+        defer { cleanUp(area, jobID: "j2") }
+        try? "x".write(to: area.repo.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8) // untracked
+        do {
+            let prepared = try await GitWorkspace().prepare(jobID: "j2", folder: area.repo, paths: area.paths)
+            check(prepared.dirtyNote == "Your uncommitted changes are not in Nova's copy: b.txt.")
+        } catch { check(false) }
+        // More than five paths: the first five, then a count.
+        for name in ["c", "d", "e", "f", "g", "h"] {
+            try? "x".write(to: area.repo.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+        }
+        let many = GitWorkspace.dirtyNote(porcelain: shell(["git", "status", "--porcelain"], in: area.repo))
+        check(many?.hasSuffix("and 2 more.") == true) // b, c..h = 7 paths
+        check(many?.contains("a.txt") == false)
+    }
+
+    func nonGitFolderIsReadOnly() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nova-ws-\(UUID().uuidString)")
+        let plain = root.appendingPathComponent("plain")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try? FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        do {
+            let prepared = try await GitWorkspace().prepare(jobID: "j3", folder: plain, paths: AgentPaths(root: root.appendingPathComponent("nova")))
+            check(prepared.readOnly)
+            check(prepared.folder == plain)
+            check(!prepared.allowlist.contains("Edit") && !prepared.allowlist.contains("Write"))
+            check(!FileManager.default.fileExists(atPath: root.appendingPathComponent("nova").path))
+        } catch { check(false) }
+    }
+
+    func unbornRepoIsReadOnly() async {
+        let area = makeRepo(commit: false)
+        defer { try? FileManager.default.removeItem(at: area.root) }
+        do {
+            let prepared = try await GitWorkspace().prepare(jobID: "j4", folder: area.repo, paths: area.paths)
+            check(prepared.readOnly)
+            check(prepared.folder == area.repo)
+            check(prepared.dirtyNote == "This folder's git repository has no commits yet, so Nova can only read it.")
+            check(!prepared.allowlist.contains("Edit"))
+        } catch { check(false) }
+    }
+
+    func allowlistDetectsSwiftAndNpm() {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("nova-allow-\(UUID().uuidString)")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let plain = GitWorkspace.allowlist(for: dir, readOnly: true)
+        check(plain == ["Read", "Grep", "Glob", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(ls:*)", "Bash(rg:*)"])
+        try? "// swift".write(to: dir.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        try? "{\"scripts\":{\"build\":\"tsc\"}}".write(to: dir.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        var rules = GitWorkspace.allowlist(for: dir, readOnly: false)
+        check(rules.contains("Edit") && rules.contains("Write"))
+        check(rules.contains("Bash(swift build:*)") && rules.contains("Bash(swift test:*)") && rules.contains("Bash(swift run:*)"))
+        check(!rules.contains("Bash(npm test:*)")) // no test script
+        try? "{\"scripts\":{\"test\":\"jest\"}}".write(to: dir.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        rules = GitWorkspace.allowlist(for: dir, readOnly: false)
+        check(rules.contains("Bash(npm test:*)") && rules.contains("Bash(npm run test:*)"))
+        check(!rules.contains("Bash(pytest:*)"))
+        try? "".write(to: dir.appendingPathComponent("pytest.ini"), atomically: true, encoding: .utf8)
+        rules = GitWorkspace.allowlist(for: dir, readOnly: false)
+        check(rules.contains("Bash(pytest:*)") && rules.contains("Bash(python -m pytest:*)"))
+    }
+
+    func subfolderWorktreeKeepsTheRelativePath() async {
+        let area = makeRepo()
+        defer { cleanUp(area, jobID: "j5") }
+        let sub = area.repo.appendingPathComponent("pkg/inner")
+        try? FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try? "// swift".write(to: sub.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        _ = shell(["git", "add", "pkg"], in: area.repo)
+        _ = shell(["git", "commit", "-q", "-m", "pkg"], in: area.repo)
+        do {
+            let prepared = try await GitWorkspace().prepare(jobID: "j5", folder: sub, paths: area.paths)
+            let expected = area.paths.worktree("j5").appendingPathComponent("pkg/inner")
+            check(!prepared.readOnly)
+            check(prepared.folder.resolvingSymlinksInPath().path == expected.resolvingSymlinksInPath().path)
+            check(FileManager.default.fileExists(atPath: prepared.folder.appendingPathComponent("Package.swift").path))
+            check(prepared.allowlist.contains("Bash(swift build:*)")) // detected in the subfolder
+            check(shell(["git", "branch", "--show-current"], in: area.paths.worktree("j5")).trimmingCharacters(in: .whitespacesAndNewlines) == "nova/j5")
+        } catch { check(false) }
+    }
+
+    func resumeReusesTheWorktree() async {
+        let area = makeRepo()
+        defer { cleanUp(area, jobID: "j6") }
+        let workspace = GitWorkspace()
+        do {
+            _ = try await workspace.prepare(jobID: "j6", folder: area.repo, paths: area.paths)
+            // The job's work so far survives a second prepare.
+            try "mine".write(to: area.paths.worktree("j6").appendingPathComponent("work.txt"), atomically: true, encoding: .utf8)
+            let again = try await workspace.prepare(jobID: "j6", folder: area.repo, paths: area.paths)
+            check(!again.readOnly)
+            check(FileManager.default.fileExists(atPath: area.paths.worktree("j6").appendingPathComponent("work.txt").path))
+        } catch { check(false) }
+        // A path that is not this job's worktree is refused, and left alone.
+        let stray = area.paths.worktree("j7")
+        try? FileManager.default.createDirectory(at: stray, withIntermediateDirectories: true)
+        try? "keep".write(to: stray.appendingPathComponent("note.txt"), atomically: true, encoding: .utf8)
+        do {
+            _ = try await workspace.prepare(jobID: "j7", folder: area.repo, paths: area.paths)
+            check(false)
+        } catch { check((error as? WorkspaceError) == .pathInUse(stray.path)) }
+        check(FileManager.default.fileExists(atPath: stray.appendingPathComponent("note.txt").path))
+        // A worktree on some other branch is refused too.
+        _ = shell(["git", "worktree", "add", "-q", "-b", "other", area.paths.worktree("j8").path], in: area.repo)
+        do {
+            _ = try await workspace.prepare(jobID: "j8", folder: area.repo, paths: area.paths)
+            check(false)
+        } catch { check((error as? WorkspaceError) == .pathInUse(area.paths.worktree("j8").path)) }
+        _ = shell(["git", "worktree", "remove", "--force", area.paths.worktree("j8").path], in: area.repo)
     }
 }
