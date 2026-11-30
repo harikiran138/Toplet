@@ -15,6 +15,11 @@ struct AgentTests {
         current = "AgentTests.machineDenialsWaitForOwner"; machineDenialsWaitForOwner()
         current = "AgentTests.machineFinalStatesAndCheckResults"; machineFinalStatesAndCheckResults()
         current = "AgentTests.machineLateEventsCannotReviveFinishedJob"; machineLateEventsCannotReviveFinishedJob()
+        current = "AgentTests.journalReplaysToSameJob"; journalReplaysToSameJob()
+        current = "AgentTests.journalIgnoresTornLastLine"; journalIgnoresTornLastLine()
+        current = "AgentTests.journalResumeDoesNotDoubleCountSpend"; journalResumeDoesNotDoubleCountSpend()
+        current = "AgentTests.journalCreateAndAllRules"; journalCreateAndAllRules()
+        current = "AgentTests.journalMiddleBadLineThrows"; journalMiddleBadLineThrows()
     }
 
     func runAsync() async {}
@@ -240,5 +245,105 @@ struct AgentTests {
                                   .stepFinished(1, denials: []), .stepFinished(1, denials: ["Bash(x)"]),
                                   .rulesApproved(["Bash(x)"]), .checked(1, pass()), .checked(1, fail("x"))]
         for event in events { check(JobMachine.apply(event, to: stopped, now: later) == stopped) }
+    }
+    // MARK: Journal
+
+    private func tempPaths() -> AgentPaths {
+        AgentPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("nova-journal-" + UUID().uuidString))
+    }
+
+    func journalReplaysToSameJob() {
+        let paths = tempPaths(); defer { try? FileManager.default.removeItem(at: paths.root) }
+        let journal = JobJournal(paths: paths)
+        let events: [JobEvent] = [.started, .planned(plan()), .approved, .stepStarted(1, session: "s1"), .spent(0.5)]
+        do {
+            try journal.create(newJob())
+            var last = newJob()
+            for (i, event) in events.enumerated() {
+                let at = t0.addingTimeInterval(Double(i + 1))
+                last = try journal.append("j1", event, at: at)
+            }
+            let expected = events.enumerated().reduce(newJob()) {
+                JobMachine.apply($1.element, to: $0, now: t0.addingTimeInterval(Double($1.offset + 1)))
+            }
+            check(last == expected)
+            do { let loaded = try journal.load("j1"); check(loaded == expected) }
+            check(expected.state == .working && expected.spentUSD == 0.5)
+        } catch { check(false) }
+    }
+
+    func journalIgnoresTornLastLine() {
+        let paths = tempPaths(); defer { try? FileManager.default.removeItem(at: paths.root) }
+        let journal = JobJournal(paths: paths)
+        do {
+            try journal.create(newJob())
+            let before = try journal.append("j1", .started, at: t1)
+            let file = paths.job("j1").appendingPathComponent("journal.jsonl")
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd(); try handle.write(contentsOf: Data("{\"at\":\"2026".utf8)); try handle.close()
+            do { let loaded = try journal.load("j1"); check(loaded == before) }
+            // A complete line that does not decode, with no newline, is also a torn write.
+            let handle2 = try FileHandle(forWritingTo: file)
+            try handle2.seekToEnd(); try handle2.write(contentsOf: Data("{\"at\":1}".utf8)); try handle2.close()
+            do { let loaded = try journal.load("j1"); check(loaded == before) }
+            // The next append drops the torn tail instead of gluing onto it.
+            let after = try journal.append("j1", .spent(1.0), at: t1)
+            let reloaded = try journal.load("j1")
+            check(after.spentUSD == 1.0 && reloaded == after)
+        } catch { check(false) }
+    }
+
+    func journalResumeDoesNotDoubleCountSpend() {
+        let paths = tempPaths(); defer { try? FileManager.default.removeItem(at: paths.root) }
+        let journal = JobJournal(paths: paths)
+        do {
+            try journal.create(newJob())
+            _ = try journal.append("j1", .spent(1.0), at: t1)
+            let first = try journal.load("j1")
+            let second = try JobJournal(paths: paths).load("j1")
+            check(first.spentUSD == 1.0 && second.spentUSD == 1.0 && first == second)
+        } catch { check(false) }
+    }
+
+    func journalCreateAndAllRules() {
+        let paths = tempPaths(); defer { try? FileManager.default.removeItem(at: paths.root) }
+        let journal = JobJournal(paths: paths)
+        check(paths.job("a") == paths.jobs.appendingPathComponent("a"))
+        check(paths.worktree("a") == paths.jobs.appendingPathComponent("a/worktree"))
+        check(paths.socket.lastPathComponent == "agent.sock" && paths.lock.lastPathComponent == "agent.lock")
+        let later = Job(id: "b", request: "r", folder: "/x", createdAt: t1, updatedAt: t1)
+        let earlier = Job(id: "a", request: "r", folder: "/x", createdAt: t0, updatedAt: t0)
+        do {
+            try journal.create(later); try journal.create(earlier)
+            func mode(_ url: URL) -> Int? {
+                (try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int
+            }
+            check(mode(paths.job("a")) == 0o700)
+            check(mode(paths.job("a").appendingPathComponent("job.json")) == 0o600)
+            check(mode(paths.job("a").appendingPathComponent("journal.jsonl")) == 0o600)
+            var threw = false
+            do { try journal.create(earlier) } catch { threw = true }
+            check(threw)
+            // A folder that fails to load is skipped, not thrown.
+            try FileManager.default.createDirectory(at: paths.job("broken"), withIntermediateDirectories: true)
+            check(journal.all().map(\.id) == ["a", "b"])
+            check(JobJournal(paths: tempPaths()).all().isEmpty)
+        } catch { check(false) }
+    }
+
+    func journalMiddleBadLineThrows() {
+        let paths = tempPaths(); defer { try? FileManager.default.removeItem(at: paths.root) }
+        let journal = JobJournal(paths: paths)
+        do {
+            try journal.create(newJob())
+            _ = try journal.append("j1", .started, at: t1)
+            let file = paths.job("j1").appendingPathComponent("journal.jsonl")
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd(); try handle.write(contentsOf: Data("garbage\n".utf8)); try handle.close()
+            _ = try? journal.append("j1", .approved, at: t1)   // never reached by a healthy file; the log is now damaged
+            var threw = false
+            do { _ = try journal.load("j1") } catch { threw = true }
+            check(threw)
+        } catch { check(false) }
     }
 }
