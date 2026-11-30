@@ -114,6 +114,7 @@ public enum JobMachine {
         case .checked(let id, let results):
             guard !isFinal(j.state) else { break }
             if let i = stepIndex(id, in: j) {
+                j.plan?.steps[i].checkResults = results
                 let failing = results.filter { $0.verdict != .pass }
                 if results.isEmpty {
                     j.plan?.steps[i].status = .failed
@@ -157,7 +158,8 @@ public enum JobMachine {
             if before < threshold, j.spentUSD >= threshold {
                 j.notices.append("80% of the $\(String(format: "%g", cap)) budget used")
             }
-            if j.spentUSD >= cap, !isFinal(j.state) { block(&j, "budget") }
+            // Under a cent left counts as spent: `claude -p` takes no budget below $0.01, and this absorbs float error.
+            if j.spentUSD >= cap - 0.01, !isFinal(j.state) { block(&j, "budget") }
 
         case .reported(let text):
             j.report = text

@@ -28,6 +28,8 @@ public enum WorkspaceError: Error, Equatable, Sendable {
 
 public protocol Workspace: Sendable {
     func prepare(jobID: String, folder: URL, paths: AgentPaths) async throws -> PreparedWorkspace
+    /// What changed in a prepared folder since its branch was cut, in one line; nil when git cannot say.
+    func diffStat(folder: URL) async -> String?
 }
 
 public struct GitWorkspace: Workspace {
@@ -73,6 +75,20 @@ public struct GitWorkspace: Workspace {
             dirtyNote: status.ok ? Self.dirtyNote(porcelain: status.out) : nil,
             allowlist: Self.allowlist(for: workFolder, readOnly: false),
             projectNotes: Self.notes(in: worktree))
+    }
+
+    /// `git diff --stat HEAD`'s summary line plus the number of new (untracked) files, e.g.
+    /// "1 file changed, 1 insertion(+); 2 new files". Workers do not commit, so HEAD is still the branch's base.
+    public func diffStat(folder: URL) async -> String? {
+        let diff = await Self.git(["-C", folder.path, "diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"], hardened: true)
+        let status = await Self.git(["-C", folder.path, "status", "--porcelain"], hardened: true)
+        guard diff.ok, status.ok else { return nil }
+        let summary = diff.out.split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        let untracked = status.out.split(separator: "\n").filter { $0.hasPrefix("??") }.count
+        var parts: [String] = []
+        if !summary.isEmpty { parts.append(summary) }
+        if untracked > 0 { parts.append(untracked == 1 ? "1 new file" : "\(untracked) new files") }
+        return parts.isEmpty ? "No changes." : parts.joined(separator: "; ")
     }
 
     /// Tools Nova's workers may use without asking. Reading and an exact `git status` always. A writable job also gets

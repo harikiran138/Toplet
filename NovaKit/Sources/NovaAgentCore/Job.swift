@@ -34,11 +34,14 @@ public struct Step: Codable, Equatable, Sendable {
     public var attempts: Int
     public var workerSession: String?
     public var lastFailure: String?
+    /// What the step's checks said the last time they ran. Optional so journals written before it still load.
+    public var checkResults: [CheckResult]?
 
     public init(id: Int, title: String, instructions: String, checks: [Check], status: StepStatus = .pending,
-                attempts: Int = 0, workerSession: String? = nil, lastFailure: String? = nil) {
+                attempts: Int = 0, workerSession: String? = nil, lastFailure: String? = nil, checkResults: [CheckResult]? = nil) {
         self.id = id; self.title = title; self.instructions = instructions; self.checks = checks
         self.status = status; self.attempts = attempts; self.workerSession = workerSession; self.lastFailure = lastFailure
+        self.checkResults = checkResults
     }
 }
 

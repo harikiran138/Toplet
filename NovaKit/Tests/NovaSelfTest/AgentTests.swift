@@ -54,6 +54,20 @@ struct AgentTests {
         current = "AgentTests.reviewWithBadAnswerCannotCheck"; await reviewWithBadAnswerCannotCheck()
         current = "AgentTests.reviewFailureCannotCheckAndCostCounts"; await reviewFailureCannotCheckAndCostCounts()
         current = "AgentTests.reviewCostSumsAndBudgetGuards"; await reviewCostSumsAndBudgetGuards()
+        current = "AgentTests.runnerHappyPath"; await runnerHappyPath()
+        current = "AgentTests.runnerRetriesWithFailureReason"; await runnerRetriesWithFailureReason()
+        current = "AgentTests.runnerStopsAtBudget"; await runnerStopsAtBudget()
+        current = "AgentTests.runnerResumesAfterRestart"; await runnerResumesAfterRestart()
+        current = "AgentTests.runnerQueuesSecondJob"; await runnerQueuesSecondJob()
+        current = "AgentTests.runnerDenialThenAllowResumesSameSession"; await runnerDenialThenAllowResumesSameSession()
+        current = "AgentTests.runnerBadLeadAnswerBlocks"; await runnerBadLeadAnswerBlocks()
+        current = "AgentTests.runnerRejectsInvalidIDs"; await runnerRejectsInvalidIDs()
+        current = "AgentTests.runnerCancelDuringStepIgnoresLateResult"; await runnerCancelDuringStepIgnoresLateResult()
+        current = "AgentTests.runnerDirtyNoteReachesPlanAndReport"; await runnerDirtyNoteReachesPlanAndReport()
+        current = "AgentTests.runnerQuestionAndFailureReports"; await runnerQuestionAndFailureReports()
+        current = "AgentTests.runnerStartsOnARealRepo"; await runnerStartsOnARealRepo()
+        current = "AgentTests.diffStatCountsChangesAndUntracked"; await diffStatCountsChangesAndUntracked()
+        current = "AgentTests.reportNamesWhatTheOwnerMustDo"; reportNamesWhatTheOwnerMustDo()
     }
 
     func jobRoundTripsThroughJSON() {
@@ -938,5 +952,461 @@ extension AgentTests {
         let t = await runChecks([c, c], claude: tight, in: dir, budget: 0.1)
         check(t.results.map(\.verdict) == [.pass, .cannotCheck])
         check(tight.requests.count == 1)
+    }
+}
+
+// MARK: Runner
+
+/// A stand-in Claude for the runner: answers from a queue per role, records every request, and can hold one worker
+/// call open until the test releases it.
+private final class ScriptedClaude: ClaudeRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var queues: [String: [ClaudeResult]]
+    private var log: [ClaudeRequest] = []
+    private let hold: (role: String, call: Int)?
+    private var calls: [String: Int] = [:]
+    private var held: CheckedContinuation<ClaudeResult, Never>?
+    private let entered: AsyncStream<Void>
+    private let enteredSignal: AsyncStream<Void>.Continuation
+
+    init(lead: [ClaudeResult] = [], worker: [ClaudeResult] = [], hold: (role: String, call: Int)? = nil) {
+        queues = ["lead": lead, "worker": worker]
+        self.hold = hold
+        (entered, enteredSignal) = AsyncStream<Void>.makeStream()
+    }
+
+    var requests: [ClaudeRequest] { lock.lock(); defer { lock.unlock() }; return log }
+    func requests(_ role: String) -> [ClaudeRequest] { requests.filter { $0.role == role } }
+
+    func run(_ request: ClaudeRequest) async -> ClaudeResult {
+        if let answer = take(request) { return answer }
+        return await withCheckedContinuation { continuation in
+            park(continuation)
+            enteredSignal.yield()
+        }
+    }
+
+    /// The queued answer, or nil when this call is the one to hold.
+    private func take(_ request: ClaudeRequest) -> ClaudeResult? {
+        lock.lock(); defer { lock.unlock() }
+        log.append(request)
+        calls[request.role, default: 0] += 1
+        if let hold, hold.role == request.role, hold.call == calls[request.role] { return nil }
+        guard var queue = queues[request.role], !queue.isEmpty else { return ClaudeResult(ok: false, error: "none left") }
+        let answer = queue.removeFirst()
+        queues[request.role] = queue
+        return answer
+    }
+
+    private func park(_ continuation: CheckedContinuation<ClaudeResult, Never>) {
+        lock.lock(); held = continuation; lock.unlock()
+    }
+
+    /// Returns once the held call has started.
+    func heldCallStarted() async { var it = entered.makeAsyncIterator(); _ = await it.next() }
+
+    func release(_ result: ClaudeResult) {
+        lock.lock(); let continuation = held; held = nil; lock.unlock()
+        continuation?.resume(returning: result)
+    }
+}
+
+private final class FakeWorkspace: Workspace, @unchecked Sendable {
+    private let lock = NSLock()
+    let folder: URL
+    let dirtyNote: String?
+    let readOnly: Bool
+    private var count = 0
+    var prepareCount: Int { lock.lock(); defer { lock.unlock() }; return count }
+
+    init(folder: URL, dirtyNote: String? = nil, readOnly: Bool = false) {
+        self.folder = folder; self.dirtyNote = dirtyNote; self.readOnly = readOnly
+    }
+
+    private func countCall() { lock.lock(); count += 1; lock.unlock() }
+
+    func prepare(jobID: String, folder: URL, paths: AgentPaths) async throws -> PreparedWorkspace {
+        countCall()
+        return PreparedWorkspace(folder: self.folder, readOnly: readOnly, dirtyNote: dirtyNote,
+                                 allowlist: ["Read", "Grep", "Glob", "Bash(git status)"], projectNotes: nil)
+    }
+
+    func diffStat(folder: URL) async -> String? { "1 file changed, 2 insertions(+)" }
+}
+
+/// Checks that answer from a queue (pass when it is empty) and record each call.
+private final class FakeChecks: CheckRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var queue: [(Verdict, String)]
+    private var log: [(step: Int, budget: Double)] = []
+    let cost: Double
+    init(_ answers: [(Verdict, String)] = [], cost: Double = 0) { queue = answers; self.cost = cost }
+    var calls: [(step: Int, budget: Double)] { lock.lock(); defer { lock.unlock() }; return log }
+
+    func run(_ checks: [Check], step: Step, in folder: URL, model: String, budgetUSD: Double) async -> (results: [CheckResult], costUSD: Double) {
+        answer(checks, step: step, budgetUSD: budgetUSD)
+    }
+
+    private func answer(_ checks: [Check], step: Step, budgetUSD: Double) -> (results: [CheckResult], costUSD: Double) {
+        lock.lock(); defer { lock.unlock() }
+        log.append((step.id, budgetUSD))
+        let (verdict, evidence) = queue.isEmpty ? (.pass, "Build complete\nexit 0") : queue.removeFirst()
+        return (checks.map { CheckResult(check: $0, verdict: verdict, evidence: evidence) }, cost)
+    }
+}
+
+extension AgentTests {
+    private func planAnswer(steps: Int = 1, cost: Double = 0.1) -> ClaudeResult {
+        let list = (1...steps).map {
+            #"{"title":"Step \#($0)","instructions":"Do \#($0)","checks":[{"kind":"command","value":"swift build"}]}"#
+        }.joined(separator: ",")
+        return ClaudeResult(ok: true, structured: #"{"goal":"Make it build","assumptions":["macOS 14"],"risks":[],"steps":[\#(list)]}"#,
+                            sessionID: "lead", costUSD: cost)
+    }
+
+    private func workerAnswer(_ session: String, cost: Double = 0.2, denials: [String] = []) -> ClaudeResult {
+        ClaudeResult(ok: true, text: "done", sessionID: session, costUSD: cost, denials: denials)
+    }
+
+    private struct Rig {
+        let runner: JobRunner
+        let paths: AgentPaths
+        let journal: JobJournal
+        let workspace: FakeWorkspace
+        let folder: URL
+    }
+
+    private func rig(_ claude: ScriptedClaude, checks: FakeChecks = FakeChecks(), dirtyNote: String? = nil,
+                     paths: AgentPaths? = nil, workspace: FakeWorkspace? = nil) -> Rig {
+        let paths = paths ?? AgentPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("nova-runner-\(UUID().uuidString)"))
+        let folder = paths.root.appendingPathComponent("project")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let workspace = workspace ?? FakeWorkspace(folder: folder, dirtyNote: dirtyNote)
+        let journal = JobJournal(paths: paths)
+        let runner = JobRunner(journal: journal, claude: claude, workspace: workspace, checks: checks, paths: paths)
+        return Rig(runner: runner, paths: paths, journal: journal, workspace: workspace, folder: folder)
+    }
+
+    private func settings(budget: Double = 3) -> JobSettings { JobSettings(budgetUSD: budget) }
+
+    func runnerHappyPath() async {
+        let claude = ScriptedClaude(lead: [planAnswer()], worker: [workerAnswer("w1")])
+        let r = rig(claude); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "make it build", folder: r.folder, settings: settings())
+            check(started.state == .planning && !started.readOnly && r.workspace.prepareCount == 1)
+            await r.runner.waitUntilIdle()
+            var job = await r.runner.job(started.id)
+            check(job?.state == .awaitingApproval && claude.requests("worker").isEmpty)
+            let lead = claude.requests("lead").first
+            check(lead?.model == "sonnet" && lead?.permissionMode == "default" && lead?.allowedTools == ["Read", "Grep", "Glob"])
+            check(lead?.schema == LeadProtocol.planSchema && lead?.folder == r.folder && lead?.resume == nil)
+            check(abs((lead?.budgetUSD ?? 0) - 3) < 1e-9)
+            _ = await r.runner.approve(started.id)
+            await r.runner.waitUntilIdle()
+            job = await r.runner.job(started.id)
+            check(job?.state == .done)
+            let worker = claude.requests("worker").first
+            check(worker?.permissionMode == "acceptEdits" && worker?.resume == nil && worker?.folder == r.folder)
+            check(worker?.allowedTools == ["Read", "Grep", "Glob", "Bash(git status)"])
+            check(abs((worker?.budgetUSD ?? 0) - 2.9) < 1e-9)
+            check(job?.plan?.steps.first?.workerSession == "w1")
+            check(abs((job?.spentUSD ?? 0) - 0.3) < 1e-9)
+            let report = job?.report ?? ""
+            check(report.contains("✓") && report.contains("nova/\(started.id)") && report.contains("Build complete"))
+            check(report.contains("1 file changed") && report.contains("Make it build") && report.contains("macOS 14"))
+            check(!report.contains("Needed from you"))
+            do { let value = await r.runner.list().map(\.id); check(value == [started.id]) }
+        } catch { check(false) }
+    }
+
+    func runnerRetriesWithFailureReason() async {
+        let claude = ScriptedClaude(lead: [planAnswer(), ClaudeResult(ok: true, structured: #"{"decision":"retry","note":"fix it"}"#, costUSD: 0.05)],
+                                    worker: [workerAnswer("w1"), workerAnswer("w2")])
+        let checks = FakeChecks([(.fail, "Expected 42, got 41\nexit 1")])
+        let r = rig(claude, checks: checks); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "fix the sum", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            _ = await r.runner.approve(started.id)
+            await r.runner.waitUntilIdle()
+            let job = await r.runner.job(started.id)
+            check(job?.state == .done && job?.plan?.steps.first?.attempts == 1)
+            let workers = claude.requests("worker")
+            check(workers.count == 2)
+            check(workers.count == 2 && workers[1].prompt.contains("Expected 42, got 41") && workers[1].resume == nil)
+            check(workers.first.map { !$0.prompt.contains("Expected 42") } == true)
+            let fix = claude.requests("lead").dropFirst().first
+            check(fix?.schema == LeadProtocol.fixSchema && fix?.prompt.contains("Expected 42, got 41") == true)
+            check(checks.calls.count == 2)
+            check(abs((job?.spentUSD ?? 0) - 0.55) < 1e-9)
+        } catch { check(false) }
+    }
+
+    func runnerStopsAtBudget() async {
+        let claude = ScriptedClaude(lead: [planAnswer(steps: 2, cost: 1.10)],
+                                    worker: [workerAnswer("w1", cost: 1.10), workerAnswer("w2", cost: 1.10), workerAnswer("w3", cost: 1.10)])
+        let r = rig(claude); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "two steps", folder: r.folder, settings: settings(budget: 3))
+            await r.runner.waitUntilIdle()
+            _ = await r.runner.approve(started.id)
+            await r.runner.waitUntilIdle()
+            let job = await r.runner.job(started.id)
+            check(job?.state == .blocked && job?.reason == "budget")
+            check(claude.requests.count == 3)
+            check(abs((claude.requests.last?.budgetUSD ?? 0) - 0.8) < 1e-9)
+            check(job?.report?.contains("raise the budget") == true)
+            check(job?.report?.contains("$3.30") == true)
+        } catch { check(false) }
+        // A budget below one cent never reaches Claude.
+        let broke = ScriptedClaude(lead: [planAnswer()])
+        let b = rig(broke); defer { try? FileManager.default.removeItem(at: b.paths.root) }
+        do {
+            let started = try await b.runner.start(request: "tiny", folder: b.folder, settings: settings(budget: 0.005))
+            await b.runner.waitUntilIdle()
+            let job = await b.runner.job(started.id)
+            check(job?.state == .blocked && job?.reason == "budget" && broke.requests.isEmpty && job?.report != nil)
+        } catch { check(false) }
+    }
+
+    func runnerResumesAfterRestart() async {
+        // The first runner gets through step 1, then "crashes" inside step 2's worker call.
+        let first = ScriptedClaude(lead: [planAnswer(steps: 2, cost: 0.5)], worker: [workerAnswer("w1", cost: 0.25)], hold: ("worker", 2))
+        let r = rig(first)
+        do {
+            let started = try await r.runner.start(request: "two steps", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            _ = await r.runner.approve(started.id)
+            await first.heldCallStarted()
+            let midway = try r.journal.load(started.id)
+            check(midway.plan?.steps[0].status == .passed && midway.plan?.steps[1].status == .running)
+            check(abs(midway.spentUSD - 0.75) < 1e-9)
+
+            let second = ScriptedClaude(worker: [workerAnswer("w2", cost: 0.25)])
+            let ws2 = FakeWorkspace(folder: r.folder)
+            let again = JobRunner(journal: JobJournal(paths: r.paths), claude: second, workspace: ws2, checks: FakeChecks(), paths: r.paths)
+            await again.resumeAll()
+            await again.waitUntilIdle()
+            let job = await again.job(started.id)
+            check(job?.state == .done && job?.report != nil)
+            check(first.requests("worker").count == 2)                      // step 1, then the call that never ended
+            check(second.requests("worker").count == 1 && second.requests("lead").isEmpty)
+            check(second.requests("worker").first?.prompt.contains("Your step (2)") == true)
+            check(ws2.prepareCount == 1)
+            check(abs((job?.spentUSD ?? 0) - 1.0) < 1e-9)                   // 0.5 + 0.25 + 0.25, nothing counted twice
+        } catch { check(false) }
+        // The parked call ends only after its journal is gone, so it can never write into a later run.
+        try? FileManager.default.removeItem(at: r.paths.root)
+        first.release(workerAnswer("late", cost: 9))
+    }
+
+    func runnerQueuesSecondJob() async {
+        // Job A's plan call is held open, so A is still running when B arrives.
+        let claude = ScriptedClaude(lead: [planAnswer()], hold: ("lead", 1))
+        let r = rig(claude); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let a = try await r.runner.start(request: "job A", folder: r.folder, settings: settings())
+            await claude.heldCallStarted()
+            let b = try await r.runner.start(request: "job B", folder: r.folder, settings: settings())
+            check(a.state == .planning && b.state == .queued)
+            check(r.journal.all().first { $0.id == b.id }?.state == .queued && claude.requests("lead").count == 1)
+            claude.release(planAnswer())
+            await r.runner.waitUntilIdle()
+            let leads = claude.requests("lead")
+            check(leads.count == 2 && leads.first?.prompt.contains("job A") == true && leads.last?.prompt.contains("job B") == true)
+            do { let value = await r.runner.job(a.id)?.state; check(value == .awaitingApproval) }
+            do { let value = await r.runner.job(b.id)?.state; check(value == .awaitingApproval) }
+        } catch { check(false) }
+    }
+
+    func runnerDenialThenAllowResumesSameSession() async {
+        let claude = ScriptedClaude(lead: [planAnswer()],
+                                    worker: [workerAnswer("s-1", denials: ["Bash(npm install)"]), workerAnswer("s-1")])
+        let r = rig(claude); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "add a package", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            _ = await r.runner.approve(started.id)
+            await r.runner.waitUntilIdle()
+            var job = await r.runner.job(started.id)
+            check(job?.pendingRules == ["Bash(npm install)"] && job?.state == .working && job?.report == nil)
+            check(JobMachine.next(job!) == .waitForOwner("allow: Bash(npm install)"))
+            check(job.map { JobRunner.report(for: $0, diffStat: nil).contains("allow") } == true)
+            _ = await r.runner.allow(started.id)
+            await r.runner.waitUntilIdle()
+            job = await r.runner.job(started.id)
+            let workers = claude.requests("worker")
+            check(workers.count == 2 && workers.first?.resume == nil)
+            check(workers.count == 2 && workers[1].resume == "s-1" && workers[1].allowedTools.contains("Bash(npm install)"))
+            check(workers.count == 2 && workers[1].allowedTools.contains("Read"))
+            check(job?.state == .done && job?.approvedRules == ["Bash(npm install)"])
+        } catch { check(false) }
+    }
+
+    func runnerBadLeadAnswerBlocks() async {
+        let claude = ScriptedClaude(lead: [ClaudeResult(ok: true, structured: "", costUSD: 0.1)])
+        let r = rig(claude); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "vague", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            let job = await r.runner.job(started.id)
+            check(job?.state == .blocked && job?.reason?.contains("plan") == true)
+            check(claude.requests("worker").isEmpty && job?.report != nil)
+            check(abs((job?.spentUSD ?? 0) - 0.1) < 1e-9)
+        } catch { check(false) }
+        // A failed lead call blocks with the call's error.
+        let down = ScriptedClaude(lead: [ClaudeResult(ok: false, costUSD: 0.02, error: "Claude Code was not found")])
+        let d = rig(down); defer { try? FileManager.default.removeItem(at: d.paths.root) }
+        do {
+            let started = try await d.runner.start(request: "x", folder: d.folder, settings: settings())
+            await d.runner.waitUntilIdle()
+            let job = await d.runner.job(started.id)
+            check(job?.state == .blocked && job?.reason == "Claude Code was not found")
+        } catch { check(false) }
+    }
+
+    func runnerRejectsInvalidIDs() async {
+        let r = rig(ScriptedClaude()); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        for id in ["", "j1", "../etc", "j20261130-120000-zzzz", "j20261130-120000-abcd/..", "J20261130-120000-abcd"] {
+            do { let value = await r.runner.job(id); check(value == nil) }
+            do { let value = await r.runner.approve(id); check(value == nil) }
+            do { let value = await r.runner.allow(id); check(value == nil) }
+            do { let value = await r.runner.cancel(id); check(value == nil) }
+        }
+        // A well-formed id that names no job is also nil.
+        do { let value = await r.runner.job("j20261130-120000-abcd"); check(value == nil) }
+    }
+
+    func runnerCancelDuringStepIgnoresLateResult() async {
+        let claude = ScriptedClaude(lead: [planAnswer()], hold: ("worker", 1))
+        let r = rig(claude); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "slow", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            _ = await r.runner.approve(started.id)
+            await claude.heldCallStarted()
+            let cancelled = await r.runner.cancel(started.id)
+            check(cancelled?.state == .stopped)
+            claude.release(workerAnswer("late", cost: 0.4))
+            await r.runner.waitUntilIdle()
+            let job = await r.runner.job(started.id)
+            check(job?.state == .stopped && job?.plan?.steps.first?.status == .running)
+            check(job?.plan?.steps.first?.workerSession == nil)
+            check(job?.report?.contains("stopped") == true)
+            check(abs((job?.spentUSD ?? 0) - 0.5) < 1e-9)                 // what the call cost still counts
+            check(claude.requests("worker").count == 1)
+        } catch { check(false) }
+        // Cancelling a job that waits for approval writes its report at once.
+        let idle = ScriptedClaude(lead: [planAnswer()])
+        let i = rig(idle); defer { try? FileManager.default.removeItem(at: i.paths.root) }
+        do {
+            let started = try await i.runner.start(request: "x", folder: i.folder, settings: settings())
+            await i.runner.waitUntilIdle()
+            let job = await i.runner.cancel(started.id)
+            check(job?.state == .stopped && job?.report != nil)
+            do { let value = await i.runner.cancel(started.id); check(value == job) }                // a second cancel changes nothing
+        } catch { check(false) }
+    }
+
+    func runnerDirtyNoteReachesPlanAndReport() async {
+        let note = "Your uncommitted changes are not in Nova's copy: a.txt."
+        let claude = ScriptedClaude(lead: [planAnswer()], worker: [workerAnswer("w1")])
+        let r = rig(claude, dirtyNote: note); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "x", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            var job = await r.runner.job(started.id)
+            check(job?.plan?.assumptions == [note, "macOS 14"])
+            check(claude.requests("lead").first?.prompt.contains(note) == true)
+            _ = await r.runner.approve(started.id)
+            await r.runner.waitUntilIdle()
+            job = await r.runner.job(started.id)
+            check(job?.state == .done && job?.report?.contains(note) == true)
+        } catch { check(false) }
+    }
+
+    func runnerQuestionAndFailureReports() async {
+        // The lead asks the owner a question: the job blocks and the report asks for an answer.
+        let asks = ScriptedClaude(lead: [ClaudeResult(ok: true, structured:
+            #"{"goal":"g","assumptions":[],"risks":[],"question":"Which database?","steps":[{"title":"t","instructions":"i","checks":[{"kind":"command","value":"true"}]}]}"#)])
+        let r = rig(asks); defer { try? FileManager.default.removeItem(at: r.paths.root) }
+        do {
+            let started = try await r.runner.start(request: "x", folder: r.folder, settings: settings())
+            await r.runner.waitUntilIdle()
+            let job = await r.runner.job(started.id)
+            check(job?.state == .blocked && job?.reason?.contains("Which database?") == true)
+            check(job?.report?.contains("answer the question") == true)
+        } catch { check(false) }
+        // A worker that fails without denials fails the job.
+        let broken = ScriptedClaude(lead: [planAnswer()], worker: [ClaudeResult(ok: false, costUSD: 0.1, error: "Claude stopped: error_max_turns")])
+        let b = rig(broken); defer { try? FileManager.default.removeItem(at: b.paths.root) }
+        do {
+            let started = try await b.runner.start(request: "x", folder: b.folder, settings: settings())
+            await b.runner.waitUntilIdle()
+            _ = await b.runner.approve(started.id)
+            await b.runner.waitUntilIdle()
+            let job = await b.runner.job(started.id)
+            check(job?.state == .failed && job?.reason == "Claude stopped: error_max_turns" && job?.report != nil)
+        } catch { check(false) }
+    }
+
+    func reportNamesWhatTheOwnerMustDo() {
+        let t = Date(timeIntervalSince1970: 1_796_000_000)
+        let step = Step(id: 1, title: "Build", instructions: "b", checks: [build])
+        let base = Job(id: "j20261130-120000-abcd", request: "r", folder: "/tmp/x", plan: JobPlan(goal: "Ship", steps: [step]),
+                       createdAt: t, updatedAt: t)
+        var approve = base; approve.state = .awaitingApproval
+        check(JobRunner.report(for: approve, diffStat: nil).contains("approve the plan"))
+        var allow = base; allow.state = .working; allow.pendingRules = ["Bash(npm install)"]
+        let allowText = JobRunner.report(for: allow, diffStat: nil)
+        check(allowText.contains("allow") && allowText.contains("Bash(npm install)"))
+        var budget = base; budget.state = .blocked; budget.reason = "budget"; budget.spentUSD = 3.1
+        check(JobRunner.report(for: budget, diffStat: nil).contains("raise the budget"))
+        var question = base; question.state = .blocked; question.plan = nil; question.reason = "Question for you: Which database?"
+        check(JobRunner.report(for: question, diffStat: nil).contains("answer the question"))
+        var failedStep = base; failedStep.state = .blocked; failedStep.reason = "step 1 failed: exit 1"
+        failedStep.plan?.steps[0].status = .failed; failedStep.plan?.steps[0].lastFailure = "error: x\nexit 1"
+        let failedText = JobRunner.report(for: failedStep, diffStat: nil)
+        check(failedText.contains("✗") && failedText.contains("error: x") && failedText.contains("Needed from you"))
+        var readOnly = base; readOnly.readOnly = true; readOnly.state = .stopped
+        let readOnlyText = JobRunner.report(for: readOnly, diffStat: nil)
+        check(!readOnlyText.contains("nova/") && readOnlyText.contains("read-only"))
+    }
+
+    func runnerStartsOnARealRepo() async {
+        let area = makeRepo()
+        let claude = ScriptedClaude(lead: [ClaudeResult(ok: true, structured: "", costUSD: 0.01)])
+        let journal = JobJournal(paths: area.paths)
+        let runner = JobRunner(journal: journal, claude: claude, workspace: GitWorkspace(), checks: FakeChecks(), paths: area.paths)
+        var id = ""
+        do {
+            let started = try await runner.start(request: "x", folder: area.repo, settings: settings())
+            id = started.id
+            check(!started.readOnly && FileManager.default.fileExists(atPath: area.paths.worktree(id).path))
+            await runner.waitUntilIdle()
+            let job = await runner.job(id)
+            check(job?.state == .blocked && job?.report?.contains("nova/\(id)") == true)
+            check(claude.requests.first?.folder.resolvingSymlinksInPath().path == area.paths.worktree(id).resolvingSymlinksInPath().path)
+        } catch { check(false) }
+        cleanUp(area, jobID: id)
+    }
+
+    func diffStatCountsChangesAndUntracked() async {
+        let area = makeRepo()
+        defer { cleanUp(area, jobID: "j9") }
+        let ws = GitWorkspace()
+        do {
+            let prepared = try await ws.prepare(jobID: "j9", folder: area.repo, paths: area.paths)
+            do { let value = await ws.diffStat(folder: prepared.folder); check(value == "No changes.") }
+            try "one\ntwo\n".write(to: prepared.folder.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            try "new".write(to: prepared.folder.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+            try "new".write(to: prepared.folder.appendingPathComponent("c.txt"), atomically: true, encoding: .utf8)
+            let stat = await ws.diffStat(folder: prepared.folder)
+            check(stat == "1 file changed, 1 insertion(+); 2 new files")
+        } catch { check(false) }
+        let plain = area.root.appendingPathComponent("plain")
+        try? FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        do { let value = await ws.diffStat(folder: plain); check(value == nil) }
     }
 }

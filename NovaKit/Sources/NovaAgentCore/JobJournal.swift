@@ -48,13 +48,16 @@ public final class JobJournal: @unchecked Sendable {
     private func jobFile(_ id: String) -> URL { paths.job(id).appendingPathComponent("job.json") }
     private func journalFile(_ id: String) -> URL { paths.job(id).appendingPathComponent("journal.jsonl") }
 
+    /// The job's folder may exist already (the runner cuts the job's worktree into it first); `job.json` may not.
     public func create(_ job: Job) throws {
         lock.lock(); defer { lock.unlock() }
         let fileManager = FileManager.default
         let folder = paths.job(job.id)
-        if fileManager.fileExists(atPath: folder.path) { throw JobJournalError.alreadyExists(job.id) }
+        if fileManager.fileExists(atPath: jobFile(job.id).path) { throw JobJournalError.alreadyExists(job.id) }
         try fileManager.createDirectory(at: paths.jobs, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: folder, withIntermediateDirectories: false)
+        if !fileManager.fileExists(atPath: folder.path) {
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let private600: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
         guard fileManager.createFile(atPath: jobFile(job.id).path, contents: try encoder.encode(job), attributes: private600),
