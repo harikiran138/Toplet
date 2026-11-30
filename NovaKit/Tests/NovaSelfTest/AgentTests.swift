@@ -14,6 +14,7 @@ struct AgentTests {
         current = "AgentTests.machineBudgetStops"; machineBudgetStops()
         current = "AgentTests.machineDenialsWaitForOwner"; machineDenialsWaitForOwner()
         current = "AgentTests.machineFinalStatesAndCheckResults"; machineFinalStatesAndCheckResults()
+        current = "AgentTests.machineLateEventsCannotReviveFinishedJob"; machineLateEventsCannotReviveFinishedJob()
     }
 
     func runAsync() async {}
@@ -221,5 +222,23 @@ struct AgentTests {
         if let data = try? JSONEncoder().encode(events), let back = try? JSONDecoder().decode([JobEvent].self, from: data) {
             check(back == events)
         } else { check(false) }
+    }
+
+    func machineLateEventsCannotReviveFinishedJob() {
+        // A cancel lands while the runner is still deciding how to fix a failed step.
+        let failedStep = apply(workingJob(), .stepFinished(1, denials: []), .checked(1, fail("nope")))
+        let cancelled = apply(failedStep, .cancelled)
+        let late = apply(cancelled, .fixDecision(1, .replan))
+        check(late == cancelled && late.state == .stopped && late.plan != nil && late.replans == 0)
+        check(JobMachine.next(late) == .writeReport)
+        check(apply(cancelled, .fixDecision(1, .retry)) == cancelled)
+
+        // Every late event leaves a stopped job untouched, updatedAt included.
+        let stopped = apply(workingJob(), .stepStarted(1, session: nil), .cancelled)
+        let later = Date(timeIntervalSince1970: 1_797_000_000)
+        let events: [JobEvent] = [.fixDecision(1, .replan), .fixDecision(1, .retry), .stepStarted(2, session: "s"),
+                                  .stepFinished(1, denials: []), .stepFinished(1, denials: ["Bash(x)"]),
+                                  .rulesApproved(["Bash(x)"]), .checked(1, pass()), .checked(1, fail("x"))]
+        for event in events { check(JobMachine.apply(event, to: stopped, now: later) == stopped) }
     }
 }

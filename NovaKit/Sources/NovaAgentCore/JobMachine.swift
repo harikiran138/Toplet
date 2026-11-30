@@ -87,12 +87,14 @@ public enum JobMachine {
             if j.state == .awaitingApproval { j.state = .working }
 
         case .stepStarted(let id, let session):
+            guard !isFinal(j.state) else { break }
             if let i = stepIndex(id, in: j) {
                 j.plan?.steps[i].status = .running
                 j.plan?.steps[i].workerSession = session
             }
 
         case .stepFinished(let id, let denials):
+            guard !isFinal(j.state) else { break }
             if let i = stepIndex(id, in: j) {
                 if denials.isEmpty {
                     j.plan?.steps[i].status = .verifying
@@ -102,6 +104,7 @@ public enum JobMachine {
             }
 
         case .rulesApproved(let rules):
+            guard !isFinal(j.state) else { break }
             for rule in rules where !j.approvedRules.contains(rule) { j.approvedRules.append(rule) }
             j.pendingRules = []
             for i in j.plan?.steps.indices ?? 0..<0 where j.plan?.steps[i].status == .running {
@@ -109,6 +112,7 @@ public enum JobMachine {
             }
 
         case .checked(let id, let results):
+            guard !isFinal(j.state) else { break }
             if let i = stepIndex(id, in: j) {
                 let failing = results.filter { $0.verdict != .pass }
                 if results.isEmpty {
@@ -123,7 +127,7 @@ public enum JobMachine {
             }
 
         case .fixDecision(let id, let decision):
-            guard let i = stepIndex(id, in: j), j.plan?.steps[i].status == .failed else { break }
+            guard !isFinal(j.state), let i = stepIndex(id, in: j), j.plan?.steps[i].status == .failed else { break }
             switch decision {
             case .retry:
                 if let attempts = j.plan?.steps[i].attempts, attempts < j.settings.maxRetries {
