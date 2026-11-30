@@ -450,6 +450,7 @@ public final class ManagedSession: ObservableObject {
         case let .toolFailed(text): append(.toolFailed, text)
         case let .stats(stats):
             tally?.stats = stats
+        case .structured: break // only the agent runner reads the schema answer
         case let .finished(cost, denials):
             tally?.cost += cost
             totalCost += cost
@@ -477,6 +478,9 @@ public enum StreamParser {
         case finished(cost: Double, denials: [ManagedSession.Denial])
         /// Timings and token counts from the same `result` line, just before `finished`.
         case stats(ResultStats)
+        /// The answer to a `--json-schema` run, as JSON text, from the `structured_output` field of the `result` line
+        /// (checked live on 2026-11-30). Only emitted when the line carries one, just before `finished`.
+        case structured(String)
     }
 
     public static func parse(line: String, folder: URL? = nil) -> [Event] {
@@ -516,7 +520,13 @@ public enum StreamParser {
                 let r = rule(tool: tool, input: input, folder: folder)
                 return ManagedSession.Denial(id: id, tool: tool, detail: describe(tool: tool, input: input), rule: r?.rule, isWholeTool: r?.isWholeTool ?? false, scopeNote: r?.scopeNote)
             }
-            return [.stats(ResultStats.from(o)), .finished(cost: o["total_cost_usd"] as? Double ?? 0, denials: denials)]
+            var events: [Event] = [.stats(ResultStats.from(o))]
+            if let answer = o["structured_output"], JSONSerialization.isValidJSONObject(answer),
+               let data = try? JSONSerialization.data(withJSONObject: answer, options: [.sortedKeys]) {
+                events.append(.structured(String(decoding: data, as: UTF8.self)))
+            }
+            events.append(.finished(cost: o["total_cost_usd"] as? Double ?? 0, denials: denials))
+            return events
         default:
             return []
         }

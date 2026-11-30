@@ -1,4 +1,5 @@
 import Foundation
+import NovaClaudeConnector
 @testable import NovaAgentCore
 
 /// Checks for Nova Agent's job model. Later tasks add the state machine, journal, runner and socket checks here.
@@ -26,9 +27,15 @@ struct AgentTests {
         current = "AgentTests.decodesFixAndReview"; decodesFixAndReview()
         current = "AgentTests.promptsAreRedacted"; promptsAreRedacted()
         current = "AgentTests.promptsCarryTheRules"; promptsCarryTheRules()
+        current = "AgentTests.argumentsAreExact"; argumentsAreExact()
+        current = "AgentTests.parsesStructuredResultFixture"; parsesStructuredResultFixture()
+        current = "AgentTests.extendedDenialsBecomeRules"; extendedDenialsBecomeRules()
     }
 
-    func runAsync() async {}
+    func runAsync() async {
+        current = "AgentTests.missingClaudeFailsClearly"; await missingClaudeFailsClearly()
+        current = "AgentTests.runnerReadsAStandInProcess"; await runnerReadsAStandInProcess()
+    }
 
     func jobRoundTripsThroughJSON() {
         let now = Date(timeIntervalSince1970: 1_796_000_000)
@@ -445,5 +452,111 @@ struct AgentTests {
         let long = String(repeating: "x", count: 3000)
         let fix = LeadProtocol.fixPrompt(job: job, step: step, failures: [CheckResult(check: step.checks[0], verdict: .fail, evidence: long)])
         check(fix.contains("make test") && fix.contains("fail") && fix.contains(String(repeating: "x", count: 1500)) && !fix.contains(String(repeating: "x", count: 1501)))
+    }
+}
+
+
+// MARK: - Claude runner
+
+extension AgentTests {
+    func argumentsAreExact() {
+        let folder = URL(fileURLWithPath: "/tmp/app")
+        let worker = ClaudeRequest(prompt: "Fix the build", folder: folder, model: "sonnet", budgetUSD: 1.5, schema: nil,
+                                   allowedTools: ["Bash(swift build)", "Edit(/tmp/app/a.swift)"],
+                                   permissionMode: "acceptEdits", resume: "sess-1", role: "worker")
+        check(ClaudeCLI.arguments(for: worker) == [
+            "-p", "Fix the build", "--output-format", "stream-json", "--verbose", "--model", "sonnet",
+            "--max-budget-usd", "1.50", "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "acceptEdits",
+            "--resume", "sess-1", "--allowedTools", "Bash(swift build)", "Edit(/tmp/app/a.swift)",
+        ])
+        let lead = ClaudeRequest(prompt: "Plan it", folder: folder, model: "opus", budgetUSD: 0.05, schema: "{\"type\":\"object\"}",
+                                 allowedTools: [], permissionMode: "default", resume: nil, role: "lead")
+        check(ClaudeCLI.arguments(for: lead) == [
+            "-p", "Plan it", "--output-format", "stream-json", "--verbose", "--model", "opus",
+            "--max-budget-usd", "0.05", "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "default",
+            "--json-schema", "{\"type\":\"object\"}",
+        ])
+        // A key in the prompt never reaches the command line.
+        let leaky = ClaudeRequest(prompt: "use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", folder: folder, model: "haiku",
+                                  budgetUSD: 1, schema: nil, allowedTools: [], permissionMode: "default", resume: nil, role: "lead")
+        check(!ClaudeCLI.arguments(for: leaky)[1].contains("abcdefghijklmnop"))
+    }
+
+    func parsesStructuredResultFixture() {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/claude-json-schema-result.json")
+        let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let result = ClaudeCLI.parse(lines: text.split(separator: "\n").map(String.init), folder: URL(fileURLWithPath: "/tmp/app"))
+        check(result.ok)
+        check(result.error == nil)
+        check(result.costUSD > 0)
+        check(result.sessionID != nil)
+        // The probe's model answered with the schema's one required field; its value is what Haiku chose to write.
+        let object = result.structured.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        check((object?["answer"] as? String)?.contains("ok") == true)
+        check(result.denials.isEmpty)
+    }
+
+    func extendedDenialsBecomeRules() {
+        let line = #"{"type":"result","subtype":"success","is_error":false,"session_id":"s9","total_cost_usd":0.01,"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"npm install"}}],"result":"blocked"}"#
+        let result = ClaudeCLI.parse(lines: [line], folder: URL(fileURLWithPath: "/tmp/app"))
+        check(result.denials == ["Bash(npm install)"])
+        check(result.sessionID == "s9")
+        check(result.structured == nil)
+        // No result line at all is not a finished run.
+        check(!ClaudeCLI.parse(lines: [], folder: URL(fileURLWithPath: "/tmp/app")).ok)
+    }
+
+    func missingClaudeFailsClearly() async {
+        let request = ClaudeRequest(prompt: "hi", folder: URL(fileURLWithPath: "/tmp"), model: "haiku", budgetUSD: 0.05, schema: nil,
+                                    allowedTools: [], permissionMode: "default", resume: nil, role: "lead")
+        let result = await ClaudeCLI(executable: nil, metrics: nil).run(request)
+        check(!result.ok)
+        check(result.error == "Claude Code was not found")
+    }
+}
+
+extension AgentTests {
+    /// A stand-in for `claude`: a shell script, so nothing here reaches the real Claude Code.
+    private func standIn(_ body: String, in dir: URL) throws -> URL {
+        let script = dir.appendingPathComponent("fake-claude")
+        try ("#!/bin/sh\n" + body + "\n").write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return script
+    }
+
+    func runnerReadsAStandInProcess() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nova-agent-cli-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let request = ClaudeRequest(prompt: "hi", folder: dir, model: "haiku", budgetUSD: 0.05, schema: nil,
+                                    allowedTools: [], permissionMode: "default", resume: nil, role: "lead")
+        do {
+            // Success: runs in the request's folder, stdin is closed, one metrics record is written.
+            let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/claude-json-schema-result.json")
+            let ok = try standIn("cat >/dev/null; pwd > cwd.txt; cat '\(fixture.path)'", in: dir)
+            let store = dir.appendingPathComponent("metrics.jsonl")
+            let result = await ClaudeCLI(executable: ok, metrics: RunMetrics(storeURL: store)).run(request)
+            check(result.ok)
+            check(result.structured != nil)
+            let cwd = (try? String(contentsOf: dir.appendingPathComponent("cwd.txt"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            check(cwd.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path == dir.resolvingSymlinksInPath().path } == true)
+            let records = RunMetrics.load(store)
+            check(records.count == 1)
+            check(records.first?.model == "haiku")
+
+            // Non-zero exit: the stderr tail is the error.
+            let bad = try standIn("echo boom >&2; exit 3", in: dir)
+            let failed = await ClaudeCLI(executable: bad, metrics: nil).run(request)
+            check(!failed.ok)
+            check(failed.error == "boom")
+
+            // A run that never finishes is stopped.
+            let slow = try standIn("sleep 30", in: dir)
+            let started = Date()
+            let timedOut = await ClaudeCLI(executable: slow, metrics: nil, timeout: 0.5).run(request)
+            check(!timedOut.ok)
+            check(timedOut.error == "Claude Code did not finish in 15 minutes")
+            check(Date().timeIntervalSince(started) < 10)
+        } catch { check(false) }
     }
 }
