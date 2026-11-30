@@ -75,11 +75,15 @@ public struct GitWorkspace: Workspace {
             projectNotes: Self.notes(in: worktree))
     }
 
-    /// Tools Nova's workers may use without asking. Reading and git inspection always; editing only with a worktree;
-    /// build and test commands for the project types found in `folder`.
+    /// Tools Nova's workers may use without asking. Reading and an exact `git status` always. A writable job also gets
+    /// Edit and Write confined to `folder`, plus build and test commands for the project types found there. A
+    /// read-only job gets nothing that runs project code or writes. (No `rg`, `git diff`, `git log` or `ls` prefixes:
+    /// `rg --pre` runs programs and `git diff --output` writes anywhere; Grep and Glob cover them.)
     public static func allowlist(for folder: URL, readOnly: Bool) -> [String] {
-        var rules = ["Read", "Grep", "Glob", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(ls:*)", "Bash(rg:*)"]
-        if !readOnly { rules += ["Edit", "Write"] }
+        var rules = ["Read", "Grep", "Glob", "Bash(git status)"]
+        guard !readOnly else { return rules }
+        let root = folder.resolvingSymlinksInPath().path
+        rules += ["Edit(/\(root)/**)", "Write(/\(root)/**)"] // the leading double slash is Claude Code's absolute-path form
         let fm = FileManager.default
         func has(_ name: String) -> Bool { fm.fileExists(atPath: folder.appendingPathComponent(name).path) }
         if has("Package.swift") { rules += ["Bash(swift build:*)", "Bash(swift test:*)", "Bash(swift run:*)"] }
@@ -124,10 +128,19 @@ public struct GitWorkspace: Workspace {
         return "Your uncommitted changes are not in Nova's copy: \(list)."
     }
 
+    /// CLAUDE.md only if it is a regular file (not a symlink) that resolves inside the repository; at most 4,000 bytes read.
     private static func notes(in top: URL) -> String? {
-        guard let data = try? Data(contentsOf: top.appendingPathComponent("CLAUDE.md")) else { return nil }
+        let file = top.appendingPathComponent("CLAUDE.md")
+        guard (try? FileManager.default.attributesOfItem(atPath: file.path))?[.type] as? FileAttributeType == .typeRegular else { return nil }
+        let inside = top.resolvingSymlinksInPath().path + "/"
+        guard file.resolvingSymlinksInPath().path.hasPrefix(inside),
+              let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard var data = try? handle.read(upToCount: 4_000), !data.isEmpty else { return nil }
+        // A cut in the middle of a multi-byte character is dropped.
+        while !data.isEmpty, String(data: data, encoding: .utf8) == nil { data.removeLast() }
         let text = String(decoding: data, as: UTF8.self)
-        return text.isEmpty ? nil : String(text.prefix(4_000))
+        return text.isEmpty ? nil : text
     }
 
     private static func hasNpmTestScript(_ folder: URL) -> Bool {

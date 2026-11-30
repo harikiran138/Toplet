@@ -42,6 +42,7 @@ struct AgentTests {
         current = "AgentTests.allowlistDetectsSwiftAndNpm"; allowlistDetectsSwiftAndNpm()
         current = "AgentTests.subfolderWorktreeKeepsTheRelativePath"; await subfolderWorktreeKeepsTheRelativePath()
         current = "AgentTests.resumeReusesTheWorktree"; await resumeReusesTheWorktree()
+        current = "AgentTests.claudeMdSymlinkOutsideTheRepoIsIgnored"; await claudeMdSymlinkOutsideTheRepoIsIgnored()
     }
 
     func jobRoundTripsThroughJSON() {
@@ -614,7 +615,9 @@ extension AgentTests {
             check(shell(["git", "branch", "--show-current"], in: worktree).trimmingCharacters(in: .whitespacesAndNewlines) == "nova/j1")
             check(shell(["git", "branch", "--show-current"], in: area.repo).trimmingCharacters(in: .whitespacesAndNewlines) == "main")
             check(prepared.dirtyNote == nil)
-            check(prepared.allowlist.contains("Edit") && prepared.allowlist.contains("Write"))
+            let root = area.paths.worktree("j1").resolvingSymlinksInPath().path
+            check(prepared.allowlist.contains("Edit(/\(root)/**)") && prepared.allowlist.contains("Write(/\(root)/**)"))
+            check(!prepared.allowlist.contains("Edit") && !prepared.allowlist.contains("Write"))
             check(prepared.projectNotes == "Use tabs.\n")
             let mode = (try? FileManager.default.attributesOfItem(atPath: area.paths.job("j1").path)[.posixPermissions] as? Int) ?? 0
             check(mode == 0o700)
@@ -647,7 +650,7 @@ extension AgentTests {
             let prepared = try await GitWorkspace().prepare(jobID: "j3", folder: plain, paths: AgentPaths(root: root.appendingPathComponent("nova")))
             check(prepared.readOnly)
             check(prepared.folder == plain)
-            check(!prepared.allowlist.contains("Edit") && !prepared.allowlist.contains("Write"))
+            check(prepared.allowlist == ["Read", "Grep", "Glob", "Bash(git status)"])
             check(!FileManager.default.fileExists(atPath: root.appendingPathComponent("nova").path))
         } catch { check(false) }
     }
@@ -669,21 +672,36 @@ extension AgentTests {
         let dir = fm.temporaryDirectory.appendingPathComponent("nova-allow-\(UUID().uuidString)")
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
-        let plain = GitWorkspace.allowlist(for: dir, readOnly: true)
-        check(plain == ["Read", "Grep", "Glob", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(ls:*)", "Bash(rg:*)"])
+        let base = ["Read", "Grep", "Glob", "Bash(git status)"]
+        let root = dir.resolvingSymlinksInPath().path
+        let scoped = ["Edit(/\(root)/**)", "Write(/\(root)/**)"]
+        check(GitWorkspace.allowlist(for: dir, readOnly: true) == base)
+        check(GitWorkspace.allowlist(for: dir, readOnly: false) == base + scoped)
         try? "// swift".write(to: dir.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
         try? "{\"scripts\":{\"build\":\"tsc\"}}".write(to: dir.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
-        var rules = GitWorkspace.allowlist(for: dir, readOnly: false)
-        check(rules.contains("Edit") && rules.contains("Write"))
-        check(rules.contains("Bash(swift build:*)") && rules.contains("Bash(swift test:*)") && rules.contains("Bash(swift run:*)"))
-        check(!rules.contains("Bash(npm test:*)")) // no test script
+        check(GitWorkspace.allowlist(for: dir, readOnly: true) == base) // read-only: no build rules
+        check(GitWorkspace.allowlist(for: dir, readOnly: false)
+              == base + scoped + ["Bash(swift build:*)", "Bash(swift test:*)", "Bash(swift run:*)"]) // no npm test script
         try? "{\"scripts\":{\"test\":\"jest\"}}".write(to: dir.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
-        rules = GitWorkspace.allowlist(for: dir, readOnly: false)
-        check(rules.contains("Bash(npm test:*)") && rules.contains("Bash(npm run test:*)"))
-        check(!rules.contains("Bash(pytest:*)"))
         try? "".write(to: dir.appendingPathComponent("pytest.ini"), atomically: true, encoding: .utf8)
-        rules = GitWorkspace.allowlist(for: dir, readOnly: false)
-        check(rules.contains("Bash(pytest:*)") && rules.contains("Bash(python -m pytest:*)"))
+        check(GitWorkspace.allowlist(for: dir, readOnly: false)
+              == base + scoped + ["Bash(swift build:*)", "Bash(swift test:*)", "Bash(swift run:*)",
+                                  "Bash(npm test:*)", "Bash(npm run test:*)", "Bash(pytest:*)", "Bash(python -m pytest:*)"])
+        check(GitWorkspace.allowlist(for: dir, readOnly: true) == base)
+    }
+
+    func claudeMdSymlinkOutsideTheRepoIsIgnored() async {
+        let area = makeRepo()
+        defer { cleanUp(area, jobID: "j9") }
+        let secret = area.root.appendingPathComponent("secret.txt")
+        try? "TOP SECRET".write(to: secret, atomically: true, encoding: .utf8)
+        try? FileManager.default.createSymbolicLink(at: area.repo.appendingPathComponent("CLAUDE.md"), withDestinationURL: secret)
+        _ = shell(["git", "add", "CLAUDE.md"], in: area.repo)
+        _ = shell(["git", "commit", "-q", "-m", "link"], in: area.repo)
+        do {
+            let prepared = try await GitWorkspace().prepare(jobID: "j9", folder: area.repo, paths: area.paths)
+            check(prepared.projectNotes == nil)
+        } catch { check(false) }
     }
 
     func subfolderWorktreeKeepsTheRelativePath() async {
@@ -701,6 +719,7 @@ extension AgentTests {
             check(prepared.folder.resolvingSymlinksInPath().path == expected.resolvingSymlinksInPath().path)
             check(FileManager.default.fileExists(atPath: prepared.folder.appendingPathComponent("Package.swift").path))
             check(prepared.allowlist.contains("Bash(swift build:*)")) // detected in the subfolder
+            check(prepared.allowlist.contains("Edit(/\(expected.resolvingSymlinksInPath().path)/**)"))
             check(shell(["git", "branch", "--show-current"], in: area.paths.worktree("j5")).trimmingCharacters(in: .whitespacesAndNewlines) == "nova/j5")
         } catch { check(false) }
     }
